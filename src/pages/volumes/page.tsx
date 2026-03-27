@@ -2,8 +2,19 @@ import { RiRefreshLine } from "@remixicon/react"
 import { useEffect, useMemo, useState } from "react"
 
 import { PageShell } from "@/components/page-shell"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Field,
   FieldContent,
@@ -44,6 +55,8 @@ export function VolumesPage() {
   const [selectedVolumeId, setSelectedVolumeId] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<BusyAction>(null)
   const [result, setResult] = useState<string | null>(null)
+  const [removeTargetVolume, setRemoveTargetVolume] =
+    useState<VolumeRow | null>(null)
 
   const selectedVolume = useMemo(
     () =>
@@ -55,8 +68,8 @@ export function VolumesPage() {
     setResult(null)
   }, [selectedVolume])
 
-  async function handleRemoveVolume(volume: VolumeRow) {
-    if (!window.confirm(`Remove volume ${volume.name} from ${volume.host}?`)) {
+  async function handleRemoveVolume() {
+    if (!removeTargetVolume) {
       return
     }
 
@@ -64,8 +77,8 @@ export function VolumesPage() {
     setResult(null)
     try {
       const response = await removeManagedVolume({
-        hostId: volume.hostId,
-        name: volume.name,
+        hostId: removeTargetVolume.hostId,
+        name: removeTargetVolume.name,
       })
       setResult(
         JSON.stringify(response.result ?? response, null, 2).slice(0, 3000)
@@ -77,6 +90,7 @@ export function VolumesPage() {
       )
     } finally {
       setBusyAction(null)
+      setRemoveTargetVolume(null)
     }
   }
 
@@ -99,7 +113,7 @@ export function VolumesPage() {
         <VolumesContent
           data={data}
           onOpen={(id) => setSelectedVolumeId(id)}
-          onRemove={(volume) => void handleRemoveVolume(volume)}
+          onRemove={setRemoveTargetVolume}
           onReload={resource.reload}
         />
       ) : null}
@@ -178,7 +192,7 @@ export function VolumesPage() {
                   <Button
                     variant="destructive"
                     className="rounded-none"
-                    onClick={() => void handleRemoveVolume(selectedVolume)}
+                    onClick={() => setRemoveTargetVolume(selectedVolume)}
                     disabled={busyAction === "remove"}
                   >
                     {busyAction === "remove" ? "Removing..." : "Remove volume"}
@@ -196,6 +210,40 @@ export function VolumesPage() {
           ) : null}
         </SheetContent>
       </Sheet>
+      <AlertDialog
+        open={Boolean(removeTargetVolume)}
+        onOpenChange={(open) => !open && setRemoveTargetVolume(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove volume</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove {removeTargetVolume?.name ?? "this volume"} from{" "}
+              {removeTargetVolume?.host ?? "the selected host"}. Confirm this
+              only after verifying the data is no longer needed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {removeTargetVolume ? (
+            <div className="rounded-none border border-border px-3 py-2 text-sm text-muted-foreground">
+              <div className="text-foreground">{removeTargetVolume.name}</div>
+              <div>{removeTargetVolume.host}</div>
+              <div>{removeTargetVolume.mountHint}</div>
+            </div>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-none">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="rounded-none"
+              onClick={() => void handleRemoveVolume()}
+            >
+              {busyAction === "remove" ? "Removing..." : "Remove volume"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageShell>
   )
 }
@@ -364,15 +412,19 @@ function MetricCard({
   note: string
 }) {
   return (
-    <div className="rounded-none border border-border bg-background p-4">
-      <div className="border-b border-border pb-3">
+    <Card className="rounded-none bg-background">
+      <CardHeader className="border-b border-border">
         <div className="text-xs tracking-[0.18em] text-muted-foreground uppercase">
           {label}
         </div>
-        <div className="text-2xl tracking-tight text-foreground">{value}</div>
-      </div>
-      <div className="pt-3 text-xs text-muted-foreground">{note}</div>
-    </div>
+        <CardTitle className="text-2xl tracking-tight text-foreground">
+          {value}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="pt-3 text-xs text-muted-foreground">
+        {note}
+      </CardContent>
+    </Card>
   )
 }
 

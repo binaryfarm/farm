@@ -2,6 +2,7 @@ import { RiAddLine, RiRefreshLine } from "@remixicon/react"
 import { useEffect, useMemo, useState } from "react"
 
 import { PageShell } from "@/components/page-shell"
+import { StatGrid } from "@/components/stat-grid"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -61,13 +62,7 @@ import {
 import { useSectionRouteState } from "@/lib/route-state"
 import { sectionById } from "@/lib/sections"
 
-type BusyAction =
-  | "toggle"
-  | "deploy"
-  | "restart"
-  | "kill"
-  | "delete"
-  | null
+type BusyAction = "toggle" | "deploy" | "restart" | "kill" | "delete" | null
 type CreateMode = "app" | "compose"
 type EnvDraftRow = { key: string; value: string }
 type SecretEnvDraftRow = { secretId: string; env: string }
@@ -265,11 +260,11 @@ export function AppsPage() {
       kind === "restart"
         ? { kind: "containers.restart", id: containerId, timeoutSeconds: 10 }
         : {
-          kind: "containers.remove",
-          id: containerId,
-          force: true,
-          volumes: false,
-        }
+            kind: "containers.remove",
+            id: containerId,
+            force: true,
+            volumes: false,
+          }
 
     setBusyAction(kind)
     setResult(null)
@@ -292,7 +287,9 @@ export function AppsPage() {
     if (!deleteTargetId) return
     const target = data?.apps.find((app) => app.id === deleteTargetId)
     if (!target?.managed) {
-      setResult("Unmanaged containers cannot be deleted from the managed registry.")
+      setResult(
+        "Unmanaged containers cannot be deleted from the managed registry."
+      )
       setDeleteTargetId(null)
       return
     }
@@ -342,7 +339,9 @@ export function AppsPage() {
           data={data}
           onReload={resource.reload}
           onOpen={(id) => setSelectedAppId(id)}
-          onLogs={(id) => navigateSubsection(`/apps/logs/${encodeURIComponent(id)}`)}
+          onLogs={(id) =>
+            navigateSubsection(`/apps/logs/${encodeURIComponent(id)}`)
+          }
           onDeploy={(id) => {
             const app = data.apps.find((item) => item.id === id)
             if (app) {
@@ -482,7 +481,9 @@ export function AppsPage() {
                             className="rounded-none"
                             onClick={() =>
                               setEnvRows((rows) =>
-                                rows.filter((_, itemIndex) => itemIndex !== index)
+                                rows.filter(
+                                  (_, itemIndex) => itemIndex !== index
+                                )
                               )
                             }
                           >
@@ -566,7 +567,9 @@ export function AppsPage() {
                             className="rounded-none"
                             onClick={() =>
                               setSecretEnvRows((rows) =>
-                                rows.filter((_, itemIndex) => itemIndex !== index)
+                                rows.filter(
+                                  (_, itemIndex) => itemIndex !== index
+                                )
                               )
                             }
                           >
@@ -617,9 +620,7 @@ export function AppsPage() {
                     <Select
                       value={composeDesiredStatus}
                       onValueChange={(value) =>
-                        setComposeDesiredStatus(
-                          value as "running" | "stopped"
-                        )
+                        setComposeDesiredStatus(value as "running" | "stopped")
                       }
                     >
                       <SelectTrigger className="w-full">
@@ -998,14 +999,32 @@ function AppsContent({
     setSelectedIds((current) =>
       checked
         ? Array.from(
-          new Set([...current, ...filteredApps.map((app) => app.id)])
-        )
+            new Set([...current, ...filteredApps.map((app) => app.id)])
+          )
         : current.filter((id) => !filteredApps.some((app) => app.id === id))
     )
   }
 
   return (
     <div className="flex flex-col gap-4">
+      <StatGrid
+        className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        items={[
+          {
+            label: "Total apps",
+            value: data.summary.total,
+            hint: `${data.summary.hosts} host${data.summary.hosts === 1 ? "" : "s"} in use`,
+          },
+          { label: "Running", value: data.summary.running },
+          { label: "Stopped", value: data.summary.stopped },
+          {
+            label: "Stacks",
+            value: data.summary.stacks,
+            hint: "Apps with a stack parent",
+          },
+        ]}
+      />
+
       <div className="flex flex-col gap-3 rounded-none border border-border bg-background p-4">
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-1 flex-col gap-3 sm:flex-row">
@@ -1071,7 +1090,9 @@ function AppsContent({
                 variant="outline"
                 size="sm"
                 className="rounded-none"
-                onClick={() => selectedManagedApps.forEach((app) => onDeploy(app.id))}
+                onClick={() =>
+                  selectedManagedApps.forEach((app) => onDeploy(app.id))
+                }
                 disabled={selectedManagedApps.length === 0}
               >
                 Deploy selected
@@ -1080,7 +1101,9 @@ function AppsContent({
                 variant="outline"
                 size="sm"
                 className="rounded-none"
-                onClick={() => selectedManagedApps.forEach((app) => onToggle(app.id))}
+                onClick={() =>
+                  selectedManagedApps.forEach((app) => onToggle(app.id))
+                }
                 disabled={selectedManagedApps.length === 0}
               >
                 Toggle desired state
@@ -1177,40 +1200,6 @@ function AppsContent({
                         </div>
                         <div className="text-xs text-muted-foreground">
                           {app.image}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <Badge
-                            variant={app.managed ? "secondary" : "outline"}
-                            className="rounded-none"
-                          >
-                            {app.stackName}
-                          </Badge>
-                          <Badge variant="outline" className="rounded-none">
-                            {app.desiredStatus}
-                          </Badge>
-                          {app.network ? (
-                            <Badge variant="outline" className="rounded-none">
-                              {app.network}
-                            </Badge>
-                          ) : null}
-                          <Badge variant="outline" className="rounded-none">
-                            {app.hostName}
-                          </Badge>
-                          {parseAppImageTag(app.image) ? (
-                            <Badge variant="outline" className="rounded-none">
-                              tag: {parseAppImageTag(app.image)}
-                            </Badge>
-                          ) : null}
-                          {parseAppImageSha(app.image) ? (
-                            <Badge variant="outline" className="rounded-none">
-                              sha: {parseAppImageSha(app.image)}
-                            </Badge>
-                          ) : null}
-                          {app.labels.DOMAIN || app.labels.domain ? (
-                            <Badge variant="outline" className="rounded-none">
-                              DOMAIN: {app.labels.DOMAIN || app.labels.domain}
-                            </Badge>
-                          ) : null}
                         </div>
                       </button>
                     </TableCell>

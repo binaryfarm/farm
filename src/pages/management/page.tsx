@@ -5,7 +5,22 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import {
   createOperatorRecord,
   loadManagementPageData,
@@ -152,17 +167,23 @@ function ManagementContent({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="operator-role">Role</Label>
-                <select
-                  id="operator-role"
-                  className="flex h-10 w-full rounded-none border border-input bg-background px-3 py-2 text-sm"
+                <Select
                   value={role}
-                  onChange={(event) =>
-                    setRole(event.target.value === "admin" ? "admin" : "operator")
+                  onValueChange={(value) =>
+                    setRole(value === "admin" ? "admin" : "operator")
                   }
                 >
-                  <option value="operator">Operator</option>
-                  <option value="admin">Admin</option>
-                </select>
+                  <SelectTrigger
+                    id="operator-role"
+                    className="w-full rounded-none"
+                  >
+                    <SelectValue placeholder="Select a role" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="operator">Operator</SelectItem>
+                    <SelectItem value="admin">Admin</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             {formError ? (
@@ -177,7 +198,10 @@ function ManagementContent({
               <Button
                 onClick={() => void handleCreateOperator()}
                 disabled={
-                  formSaving || !username.trim() || !email.trim() || !password.trim()
+                  formSaving ||
+                  !username.trim() ||
+                  !email.trim() ||
+                  !password.trim()
                 }
               >
                 {formSaving ? "Creating..." : "Create operator"}
@@ -193,44 +217,44 @@ function ManagementContent({
               Operators
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-left">
-                    <th className="px-4 py-3 font-medium">User</th>
-                    <th className="px-4 py-3 font-medium">Role</th>
-                    <th className="px-4 py-3 font-medium">Auth</th>
-                    <th className="px-4 py-3 font-medium">Created</th>
-                    <th className="px-4 py-3 font-medium">Last login</th>
-                    <th className="px-4 py-3 font-medium">Recovery</th>
-                  </tr>
-                </thead>
-                <tbody>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>User</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Auth</TableHead>
+                    <TableHead>Created</TableHead>
+                    <TableHead>Last login</TableHead>
+                    <TableHead>Recovery</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {data.operators.length ? (
                     data.operators.map((op) => (
-                      <tr key={op.id} className="border-b border-border align-top">
-                        <td className="px-4 py-4">
+                      <TableRow key={op.id}>
+                        <TableCell className="align-top">
                           <div className="font-medium">{op.username}</div>
                           <div className="text-xs text-muted-foreground">
                             {op.email ?? "No email"}
                           </div>
-                        </td>
-                        <td className="px-4 py-4">
+                        </TableCell>
+                        <TableCell className="align-top">
                           <Badge variant="outline" className="rounded-none">
                             {op.role}
                           </Badge>
-                        </td>
-                        <td className="px-4 py-4 text-muted-foreground">
+                        </TableCell>
+                        <TableCell className="align-top text-muted-foreground">
                           {op.localAuthEnabled ? "Local password" : "OIDC only"}
-                        </td>
-                        <td className="px-4 py-4 text-muted-foreground">
+                        </TableCell>
+                        <TableCell className="align-top text-muted-foreground">
                           {new Date(op.createdAt).toLocaleDateString()}
-                        </td>
-                        <td className="px-4 py-4 text-muted-foreground">
+                        </TableCell>
+                        <TableCell className="align-top text-muted-foreground">
                           {op.lastLoginAt
                             ? new Date(op.lastLoginAt).toLocaleString()
                             : "Never"}
-                        </td>
-                        <td className="px-4 py-4">
+                        </TableCell>
+                        <TableCell className="align-top">
                           <div className="space-y-2">
                             <Input
                               type="password"
@@ -263,21 +287,21 @@ function ManagementContent({
                               ) : null}
                             </div>
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))
                   ) : (
-                    <tr>
-                      <td
+                    <TableRow>
+                      <TableCell
                         colSpan={6}
                         className="py-8 text-center text-sm text-muted-foreground"
                       >
                         No operators found.
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   )}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
             {resetError ? (
               <div className="border-t border-border px-4 py-3 text-sm text-destructive">
@@ -297,41 +321,41 @@ function ManagementContent({
             Activity log
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-left">
-                  <th className="px-4 py-3 font-medium">Event</th>
-                  <th className="px-4 py-3 font-medium">Host</th>
-                  <th className="px-4 py-3 font-medium">When</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Event</TableHead>
+                  <TableHead>Host</TableHead>
+                  <TableHead>When</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {data.activity.length ? (
                   data.activity.map((event) => (
-                    <tr key={event.id} className="border-b border-border">
-                      <td className="px-4 py-4 font-mono text-xs">
+                    <TableRow key={event.id}>
+                      <TableCell className="font-mono text-xs">
                         {event.eventType}
-                      </td>
-                      <td className="px-4 py-4 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
                         {event.hostId ?? event.runnerId ?? "-"}
-                      </td>
-                      <td className="px-4 py-4 text-muted-foreground">
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
                         {new Date(event.createdAt).toLocaleString()}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))
                 ) : (
-                  <tr>
-                    <td
+                  <TableRow>
+                    <TableCell
                       colSpan={3}
                       className="py-8 text-center text-sm text-muted-foreground"
                     >
                       No activity recorded yet.
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 )}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         </div>
       ) : null}

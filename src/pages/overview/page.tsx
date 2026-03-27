@@ -2,12 +2,7 @@ import { DataTable } from "@/components/data-table"
 import { PageShell } from "@/components/page-shell"
 import { StatGrid } from "@/components/stat-grid"
 import { Badge } from "@/components/ui/badge"
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { useLoaderData } from "react-router-dom"
 import type { DashboardPageData } from "@/lib/section-data"
@@ -16,10 +11,7 @@ export function DashboardPage() {
   const data = useLoaderData<DashboardPageData>()
 
   return (
-    <PageShell
-      eyebrow="Overview"
-      title="Dashboard"
-    >
+    <PageShell eyebrow="Overview" title="Dashboard">
       <DashboardContent data={data} />
     </PageShell>
   )
@@ -40,10 +32,7 @@ function DashboardContent({ data }: { data: DashboardPageData }) {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
-        <Card
-          id="resources"
-          className="rounded-none border-border bg-card"
-        >
+        <Card id="resources" className="rounded-none border-border bg-card">
           <CardHeader className="border-b border-border">
             <CardTitle>Cluster resource rollup</CardTitle>
           </CardHeader>
@@ -60,7 +49,9 @@ function DashboardContent({ data }: { data: DashboardPageData }) {
                 >
                   <div className="mb-4 flex items-start justify-between gap-3">
                     <div>
-                      <div className="font-medium text-foreground">{host.name}</div>
+                      <div className="font-medium text-foreground">
+                        {host.name}
+                      </div>
                     </div>
                     <Badge
                       variant={host.online ? "default" : "outline"}
@@ -95,8 +86,12 @@ function DashboardContent({ data }: { data: DashboardPageData }) {
                   header: "App",
                   cell: (row) => (
                     <div className="space-y-1">
-                      <div className="font-medium text-foreground">{row.name}</div>
-                      <div className="text-xs text-muted-foreground">{row.detail}</div>
+                      <div className="font-medium text-foreground">
+                        {row.name}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {row.detail}
+                      </div>
                     </div>
                   ),
                 },
@@ -133,7 +128,7 @@ function DashboardContent({ data }: { data: DashboardPageData }) {
         </Card>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
+      <div>
         <Card
           id="activity"
           className="overflow-hidden rounded-none border-border bg-card"
@@ -163,62 +158,12 @@ function DashboardContent({ data }: { data: DashboardPageData }) {
             />
           </CardContent>
         </Card>
-
-        <Card className="rounded-none border-border bg-card">
-          <CardHeader className="border-b border-border">
-            <CardTitle>Control-plane map</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 pt-4 text-sm text-muted-foreground">
-            <div className="flex items-center justify-between">
-              <span>Fleet and bootstrap</span>
-              <span>/hosts</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>AI Inference</span>
-              <span>/agents</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Managed apps</span>
-              <span>/apps</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Compose stacks</span>
-              <span>/stacks</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Runtime secrets</span>
-              <span>/secrets</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Cluster network</span>
-              <span>/network</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Volume inventory</span>
-              <span>/volumes</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Settings</span>
-              <span>/settings</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Generated</span>
-              <span>{new Date(data.generatedAt).toLocaleTimeString()}</span>
-            </div>
-          </CardContent>
-        </Card>
       </div>
     </div>
   )
 }
 
-function ResourceMeter({
-  label,
-  value,
-}: {
-  label: string
-  value: number
-}) {
+function ResourceMeter({ label, value }: { label: string; value: number }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between text-xs">

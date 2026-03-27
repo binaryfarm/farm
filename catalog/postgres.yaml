@@ -4,7 +4,7 @@ description: Production-grade relational database
 image: postgres
 version: "18"
 stack: postgres
-tags: [database, sql]
+tags: [databases, sql]
 ---
 services:
   postgres:

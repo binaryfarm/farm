@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import { PageShell } from "@/components/page-shell"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -199,14 +200,14 @@ function NetworkContent({
 
         <div className="space-y-4">
           {showFabric ? (
-            <div
+            <Card
               id="fabric"
-              className="rounded-none border border-border bg-background p-4"
+              className="rounded-none border-border bg-background"
             >
-              <div className="border-b border-border pb-4 text-lg font-semibold text-foreground">
-                Fabric posture
-              </div>
-              <div className="space-y-3 pt-4 text-sm text-muted-foreground">
+              <CardHeader className="border-b border-border">
+                <CardTitle>Fabric posture</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 pt-4 text-sm text-muted-foreground">
                 <div className="flex items-center justify-between">
                   <span>Custom networks</span>
                   <span className="text-foreground">{data.summary.custom}</span>
@@ -221,19 +222,19 @@ function NetworkContent({
                   <span>Default networks</span>
                   <span className="text-foreground">{defaultNetworks}</span>
                 </div>
-              </div>
-            </div>
+              </CardContent>
+            </Card>
           ) : null}
 
           {showHosts ? (
-            <div
+            <Card
               id="hosts"
-              className="rounded-none border border-border bg-background p-4"
+              className="rounded-none border-border bg-background"
             >
-              <div className="border-b border-border pb-4 text-lg font-semibold text-foreground">
-                Host rollup
-              </div>
-              <div className="space-y-3 pt-4 text-sm">
+              <CardHeader className="border-b border-border">
+                <CardTitle>Host rollup</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 pt-4 text-sm">
                 {hostRows.length ? (
                   hostRows.map((host) => (
                     <div
@@ -265,8 +266,8 @@ function NetworkContent({
                     No network inventory was reported by the fleet yet.
                   </p>
                 )}
-              </div>
-            </div>
+              </CardContent>
+            </Card>
           ) : null}
 
           {showRegistry && busiestHost ? (

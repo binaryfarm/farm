@@ -111,6 +111,10 @@ export const router = createBrowserRouter([
         element: <AppsPage />,
       },
       {
+        path: "apps/logs",
+        loader: () => redirect("/apps"),
+      },
+      {
         path: "apps/logs/:appId",
         element: <AppLogsPage />,
       },

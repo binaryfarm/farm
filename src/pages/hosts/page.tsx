@@ -2,6 +2,17 @@ import { RiTerminalBoxLine } from "@remixicon/react"
 import { useMemo, useState } from "react"
 
 import { PageShell } from "@/components/page-shell"
+import { StatGrid } from "@/components/stat-grid"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -65,6 +76,8 @@ export function HostsPage() {
   const [bootstrappingHostId, setBootstrappingHostId] = useState<string | null>(
     null
   )
+  const [deleteTargetHost, setDeleteTargetHost] =
+    useState<HostRuntimeRow | null>(null)
 
   const selectedHost = useMemo(
     () => data?.hosts.find((host) => host.id === selectedHostId) ?? null,
@@ -198,14 +211,14 @@ export function HostsPage() {
     }
   }
 
-  async function handleDeleteHost(host: HostRuntimeRow) {
-    if (!window.confirm(`Delete host ${host.name}?`)) {
+  async function handleDeleteHost() {
+    if (!deleteTargetHost) {
       return
     }
 
     try {
-      await deleteHostRecord(host.id)
-      if (selectedHostId === host.id) {
+      await deleteHostRecord(deleteTargetHost.id)
+      if (selectedHostId === deleteTargetHost.id) {
         setSelectedHostId(null)
       }
       revalidate()
@@ -213,6 +226,8 @@ export function HostsPage() {
       setHostError(
         error instanceof Error ? error.message : "Unable to delete host"
       )
+    } finally {
+      setDeleteTargetHost(null)
     }
   }
 
@@ -225,34 +240,70 @@ export function HostsPage() {
       <HostsContent
         activeSubsection={activeSubsection}
         data={data}
-          enrollment={enrollment}
-          enrollingHostId={enrollingHostId}
-          selectedHost={selectedHost}
-          selectedHostId={selectedHostId}
-          visibleHosts={visibleHosts}
-          hostQuery={hostQuery}
-          hostFilter={hostFilter}
-          hostName={hostName}
-          hostIp={hostIp}
-          sshKey={sshKey}
-          hostSaving={hostSaving}
-          hostError={hostError}
-          commandOutput={commandOutput}
-          runningCommandId={runningCommandId}
-          bootstrappingHostId={bootstrappingHostId}
-          onHostNameChange={setHostName}
-          onHostIpChange={setHostIp}
-          onSshKeyChange={setSshKey}
-          onHostQueryChange={setHostQuery}
-          onHostFilterChange={setHostFilter}
-          onSelectHost={setSelectedHostId}
-          onCreateHost={handleCreateHost}
-          onEnroll={handleEnroll}
-          onVerifyBootstrap={handleVerifyBootstrap}
-          onInstallBootstrap={handleInstallBootstrap}
-          onRunInventorySnapshot={handleRunInventorySnapshot}
-          onDeleteHost={handleDeleteHost}
-        />
+        enrollment={enrollment}
+        enrollingHostId={enrollingHostId}
+        selectedHost={selectedHost}
+        selectedHostId={selectedHostId}
+        visibleHosts={visibleHosts}
+        hostQuery={hostQuery}
+        hostFilter={hostFilter}
+        hostName={hostName}
+        hostIp={hostIp}
+        sshKey={sshKey}
+        hostSaving={hostSaving}
+        hostError={hostError}
+        commandOutput={commandOutput}
+        runningCommandId={runningCommandId}
+        bootstrappingHostId={bootstrappingHostId}
+        onHostNameChange={setHostName}
+        onHostIpChange={setHostIp}
+        onSshKeyChange={setSshKey}
+        onHostQueryChange={setHostQuery}
+        onHostFilterChange={setHostFilter}
+        onSelectHost={setSelectedHostId}
+        onCreateHost={handleCreateHost}
+        onEnroll={handleEnroll}
+        onVerifyBootstrap={handleVerifyBootstrap}
+        onInstallBootstrap={handleInstallBootstrap}
+        onRunInventorySnapshot={handleRunInventorySnapshot}
+        onDeleteHost={setDeleteTargetHost}
+      />
+      <AlertDialog
+        open={Boolean(deleteTargetHost)}
+        onOpenChange={(open) => !open && setDeleteTargetHost(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete host</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove {deleteTargetHost?.name ?? "this host"} from the control
+              plane. This removes the saved host record and any associated
+              runner enrollment.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteTargetHost ? (
+            <div className="rounded-none border border-border px-3 py-2 text-sm text-muted-foreground">
+              <div className="text-foreground">{deleteTargetHost.name}</div>
+              <div>{deleteTargetHost.ip}</div>
+              <div>
+                {deleteTargetHost.platform} {deleteTargetHost.version}
+              </div>
+            </div>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-none">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="rounded-none"
+              onClick={() => void handleDeleteHost()}
+            >
+              Delete host
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageShell>
   )
 }
@@ -316,7 +367,7 @@ function HostsContent({
   onVerifyBootstrap: (host: HostRuntimeRow) => Promise<void>
   onInstallBootstrap: (host: HostRuntimeRow) => Promise<void>
   onRunInventorySnapshot: (host: HostRuntimeRow) => Promise<void>
-  onDeleteHost: (host: HostRuntimeRow) => Promise<void>
+  onDeleteHost: (host: HostRuntimeRow) => void
 }) {
   const showInventory =
     activeSubsection !== "bootstrap" && activeSubsection !== "add"
@@ -325,6 +376,30 @@ function HostsContent({
 
   return (
     <div className="flex flex-col gap-4">
+      {showInventory ? (
+        <StatGrid
+          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
+          items={[
+            { label: "Total hosts", value: data.summary.total },
+            {
+              label: "Online",
+              value: data.summary.online,
+              hint: "Runner reporting telemetry",
+            },
+            {
+              label: "With runner",
+              value: data.summary.withRunner,
+              hint: "Runner enrolled",
+            },
+            {
+              label: "SSH configured",
+              value: data.summary.withSsh,
+              hint: "Bootstrap key on record",
+            },
+          ]}
+        />
+      ) : null}
+
       <div className="grid gap-4 xl:grid-cols-[1.35fr_0.65fr]">
         {showInventory ? (
           <div
@@ -678,7 +753,7 @@ function HostsContent({
                       <Button
                         variant="destructive"
                         className="rounded-none sm:col-span-2"
-                        onClick={() => void onDeleteHost(selectedHost)}
+                        onClick={() => onDeleteHost(selectedHost)}
                       >
                         Delete host
                       </Button>
@@ -830,7 +905,7 @@ function SelectedHostPanel({
   onVerifyBootstrap: (host: HostRuntimeRow) => Promise<void>
   onInstallBootstrap: (host: HostRuntimeRow) => Promise<void>
   onRunInventorySnapshot: (host: HostRuntimeRow) => Promise<void>
-  onDeleteHost: (host: HostRuntimeRow) => Promise<void>
+  onDeleteHost: (host: HostRuntimeRow) => void
 }) {
   return (
     <div className="rounded-none border border-border bg-background p-4">
@@ -845,7 +920,8 @@ function SelectedHostPanel({
                 {selectedHost.name}
               </div>
               <div className="text-xs text-muted-foreground">
-                {selectedHost.ip} • {selectedHost.platform} {selectedHost.version}
+                {selectedHost.ip} • {selectedHost.platform}{" "}
+                {selectedHost.version}
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -924,7 +1000,7 @@ function SelectedHostPanel({
               <Button
                 variant="destructive"
                 className="rounded-none sm:col-span-2"
-                onClick={() => void onDeleteHost(selectedHost)}
+                onClick={() => onDeleteHost(selectedHost)}
               >
                 Delete host
               </Button>
