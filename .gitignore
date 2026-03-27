@@ -17,6 +17,8 @@ data
 .vscode/*
 !.vscode/extensions.json
 .idea
+.claude
+.playwright-mcp
 .DS_Store
 *.suo
 *.ntvs*
