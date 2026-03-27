@@ -17,6 +17,7 @@ import { AppLogsPage } from "@/pages/apps/logs"
 import { AppRegistryPage } from "@/pages/apps/registry"
 import { CatalogPage } from "@/pages/catalog/page"
 import { HostsPage } from "@/pages/hosts/page"
+import { SwarmPage } from "@/pages/hosts/swarm"
 import { ImagesPage } from "@/pages/images/page"
 import { LoginPage } from "@/pages/login/page"
 import { ManagementPage } from "@/pages/management/page"
@@ -83,6 +84,10 @@ export const router = createBrowserRouter([
         path: "hosts/runners",
         loader: ({ request }) => loadHostPageData(request.signal),
         element: <HostsPage />,
+      },
+      {
+        path: "hosts/swarm",
+        element: <SwarmPage />,
       },
       {
         path: "hosts/add",

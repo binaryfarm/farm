@@ -377,6 +377,41 @@ export async function executeLocalDockerCommand(command: DockerCommand) {
       assertOk(result, "Failed to remove network")
       return result.stdout || command.name
     }
+    case "swarm.join": {
+      if (runtime !== "docker") {
+        throw new Error("Docker Swarm join is only supported on Docker")
+      }
+      const result = await run([
+        "docker",
+        "swarm",
+        "join",
+        "--token",
+        command.token,
+        command.managerAddr,
+      ])
+      assertOk(result, "Failed to join swarm")
+      return result.stdout || "joined"
+    }
+    case "swarm.leave": {
+      if (runtime !== "docker") {
+        throw new Error("Docker Swarm leave is only supported on Docker")
+      }
+      const argv = ["docker", "swarm", "leave"]
+      if (command.force) {
+        argv.push("--force")
+      }
+      const result = await run(argv)
+      assertOk(result, "Failed to leave swarm")
+      return result.stdout || "left"
+    }
+    case "swarm.status": {
+      if (runtime !== "docker") {
+        throw new Error("Docker Swarm status is only supported on Docker")
+      }
+      const result = await run(["docker", "info", "--format", "{{json .Swarm}}"])
+      assertOk(result, "Failed to inspect swarm status")
+      return parseJson<Record<string, unknown> | null>(result.stdout, null)
+    }
     case "stacks.list": {
       return await listStacks(runtime)
     }

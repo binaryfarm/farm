@@ -32,6 +32,12 @@ export type SshBootstrapOptions = {
   timeoutMs?: number
 }
 
+export type DockerSwarmInitResult = {
+  swarmId: string | null
+  workerToken: string
+  managerToken: string
+}
+
 function isPrivateKeyMaterial(value: string) {
   return /-----BEGIN [^-]+PRIVATE KEY-----/u.test(value)
 }
@@ -109,6 +115,18 @@ function sshBaseArgs(identityPath: string, user: string, hostIp: string) {
     "StrictHostKeyChecking=accept-new",
     `${user}@${hostIp}`,
   ]
+}
+
+async function runSshCommand(
+  identityPath: string,
+  options: SshBootstrapOptions,
+  command: string[],
+  timeoutMs?: number
+) {
+  return await run(
+    [...sshBaseArgs(identityPath, options.user ?? "root", options.host.ip), ...command],
+    { timeoutMs: timeoutMs ?? options.timeoutMs ?? 30_000 }
+  )
 }
 
 function normalizeInstallDir(value: string) {
@@ -288,6 +306,83 @@ echo $!
     )
 
     return { verify, prepare, copy, script: uploadScript, launch }
+  } finally {
+    await cleanupDirectory(directory)
+  }
+}
+
+export async function initDockerSwarm(
+  options: SshBootstrapOptions,
+  advertiseAddr: string
+): Promise<DockerSwarmInitResult> {
+  if (!options.host.sshKey) {
+    throw new Error("Host SSH key material is required for bootstrap")
+  }
+
+  assertBootstrapKeyMaterial(options.host.sshKey)
+  const safeAdvertiseAddr = advertiseAddr.trim()
+  if (!safeAdvertiseAddr) {
+    throw new Error("advertiseAddr is required")
+  }
+
+  const { directory, identityPath } = await prepareIdentityFile(options.host.sshKey)
+
+  try {
+    const init = await runSshCommand(
+      identityPath,
+      options,
+      ["docker", "swarm", "init", "--advertise-addr", safeAdvertiseAddr],
+      options.timeoutMs ?? 30_000
+    )
+
+    if (init.exitCode !== 0) {
+      throw new Error(init.stderr || init.stdout || "docker swarm init failed")
+    }
+
+    const [swarmInfo, workerToken, managerToken] = await Promise.all([
+      runSshCommand(
+        identityPath,
+        options,
+        ["docker", "info", "--format", "{{.Swarm.Cluster.ID}}"],
+        options.timeoutMs ?? 15_000
+      ),
+      runSshCommand(
+        identityPath,
+        options,
+        ["docker", "swarm", "join-token", "worker", "-q"],
+        options.timeoutMs ?? 15_000
+      ),
+      runSshCommand(
+        identityPath,
+        options,
+        ["docker", "swarm", "join-token", "manager", "-q"],
+        options.timeoutMs ?? 15_000
+      ),
+    ])
+
+    if (swarmInfo.exitCode !== 0) {
+      throw new Error(
+        swarmInfo.stderr || swarmInfo.stdout || "Unable to read swarm id"
+      )
+    }
+    if (workerToken.exitCode !== 0) {
+      throw new Error(
+        workerToken.stderr || workerToken.stdout || "Unable to read worker token"
+      )
+    }
+    if (managerToken.exitCode !== 0) {
+      throw new Error(
+        managerToken.stderr ||
+          managerToken.stdout ||
+          "Unable to read manager token"
+      )
+    }
+
+    return {
+      swarmId: swarmInfo.stdout.trim() || null,
+      workerToken: workerToken.stdout.trim(),
+      managerToken: managerToken.stdout.trim(),
+    }
   } finally {
     await cleanupDirectory(directory)
   }

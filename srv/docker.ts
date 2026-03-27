@@ -93,6 +93,9 @@ export type DockerCommand =
   | { kind: "networks.list" }
   | { kind: "networks.inspect"; names: string[] }
   | { kind: "networks.remove"; name: string }
+  | { kind: "swarm.join"; token: string; managerAddr: string }
+  | { kind: "swarm.leave"; force?: boolean }
+  | { kind: "swarm.status" }
   | { kind: "stacks.list" }
   | { kind: "stacks.ps"; stack: string }
   | { kind: "stacks.config"; composeYaml: string }
@@ -166,6 +169,15 @@ export const docker = {
     list: (): DockerCommand => ({ kind: "networks.list" }),
     inspect: (...names: string[]): DockerCommand => ({ kind: "networks.inspect", names }),
     remove: (name: string): DockerCommand => ({ kind: "networks.remove", name }),
+  },
+  swarm: {
+    join: (token: string, managerAddr: string): DockerCommand => ({
+      kind: "swarm.join",
+      token,
+      managerAddr,
+    }),
+    leave: (force = false): DockerCommand => ({ kind: "swarm.leave", force }),
+    status: (): DockerCommand => ({ kind: "swarm.status" }),
   },
   stacks: {
     list: (): DockerCommand => ({ kind: "stacks.list" }),

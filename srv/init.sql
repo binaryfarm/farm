@@ -144,6 +144,17 @@ CREATE TABLE IF NOT EXISTS registry_tags (
   PRIMARY KEY (repository, tag)
 );
 
+CREATE TABLE IF NOT EXISTS swarms (
+  id TEXT PRIMARY KEY,
+  manager_host_id TEXT NOT NULL REFERENCES hosts(id),
+  swarm_id TEXT,
+  advertise_addr TEXT,
+  worker_token TEXT,
+  manager_token TEXT,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
 CREATE TABLE IF NOT EXISTS operator_users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,

@@ -328,6 +328,21 @@ export type RegistryPageData = {
   total: number
 }
 
+export type SwarmRow = {
+  id: string
+  managerHostId: string
+  swarmId: string | null
+  advertiseAddr: string | null
+  workerToken: string | null
+  managerToken: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export type SwarmPageData = {
+  swarms: SwarmRow[]
+}
+
 export type ImageRow = {
   id: string
   reference: string
@@ -1308,6 +1323,41 @@ export async function deleteRegistryImage(
     reference,
   })
   return await deleteJson<{ ok?: boolean }>(`/api/registry/image?${params}`)
+}
+
+export async function loadSwarmPageData(
+  signal: AbortSignal
+): Promise<SwarmPageData> {
+  return await fetchJson<SwarmPageData>("/api/swarms", signal)
+}
+
+export async function initSwarm(hostId: string, advertiseAddr?: string) {
+  return await postJson<{ ok: true; swarm: SwarmRow | null }>("/api/swarm/init", {
+    hostId,
+    advertiseAddr: advertiseAddr?.trim() || undefined,
+  })
+}
+
+export async function joinSwarm(swarmId: string, hostId: string) {
+  return await postJson<{ ok: true; result?: unknown }>(
+    `/api/swarm/${swarmId}/join-host`,
+    { hostId }
+  )
+}
+
+export async function leaveSwarm(
+  swarmId: string,
+  hostId: string,
+  force = false
+) {
+  return await postJson<{ ok: true; result?: unknown }>(
+    `/api/swarm/${swarmId}/leave-host`,
+    { hostId, force }
+  )
+}
+
+export async function deleteSwarm(swarmId: string) {
+  return await deleteJson<{ ok: true }>(`/api/swarm/${swarmId}`)
 }
 
 export async function deployManagedStackRecord(id: string) {

@@ -26,6 +26,7 @@ import { registerOperatorsRoutes } from "./routes/operators"
 import { registerSecretsRoutes } from "./routes/secrets"
 import { registerSettingsRoutes } from "./routes/settings"
 import { registerStacksRoutes } from "./routes/stacks"
+import { registerSwarmRoutes } from "./routes/swarm"
 import type {
   AppContext,
   PendingCommandsMap,
@@ -290,6 +291,7 @@ registerNetworksRoutes(routes, ctx)
 registerSettingsRoutes(routes, ctx)
 registerOperatorsRoutes(routes, ctx)
 registerSystemRoutes(routes, ctx)
+registerSwarmRoutes(routes, ctx)
 registerRegistryRoutes(routes, ctx)
 server = Bun.serve<SocketData>({
   port,
