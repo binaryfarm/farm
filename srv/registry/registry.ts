@@ -1,0 +1,3 @@
+// TODO: wire up routes to serve as a docker registry. This allow us to pull directly, from us...
+// store blobs in ./data/registry/*  according to the Docker Registry V2 spec.
+// https://distribution.github.io/distribution/spec/api/

@@ -98,7 +98,12 @@ CREATE TABLE IF NOT EXISTS control_plane_state (
 CREATE TABLE IF NOT EXISTS operator_users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
+  email TEXT UNIQUE,
   password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'operator',
+  local_auth_enabled INTEGER NOT NULL DEFAULT 1,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  oidc_subject TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   last_login_at INTEGER
@@ -128,3 +133,4 @@ CREATE INDEX IF NOT EXISTS idx_managed_stacks_desired_status ON managed_stacks (
 CREATE INDEX IF NOT EXISTS idx_managed_models_host_id ON managed_models (host_id);
 CREATE INDEX IF NOT EXISTS idx_managed_models_app_id ON managed_models (app_id);
 CREATE INDEX IF NOT EXISTS idx_managed_models_stack_id ON managed_models (stack_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_users_email_unique ON operator_users (email);

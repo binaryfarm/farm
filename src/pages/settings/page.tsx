@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { changeOperatorPassword, resolveOperatorSession } from "@/lib/farm-api"
 import {
   loadSettingsPageData,
   type SettingsPageData,
@@ -33,7 +34,11 @@ export function SettingsPage() {
         <LoadError message={resource.error} onRetry={resource.reload} />
       ) : null}
       {data ? (
-        <SettingsContent activeSubsection={activeSubsection} data={data} />
+        <SettingsContent
+          activeSubsection={activeSubsection}
+          data={data}
+          onReload={resource.reload}
+        />
       ) : null}
     </PageShell>
   )
@@ -42,27 +47,45 @@ export function SettingsPage() {
 function SettingsContent({
   activeSubsection,
   data,
+  onReload,
 }: {
   activeSubsection?: string | null
   data: SettingsPageData
+  onReload: () => void
 }) {
-  const getItem = (label: string) =>
-    data.items.find((item) => item.label === label)
+  const session = resolveOperatorSession()
   const [managementPlaneUrl, setManagementPlaneUrl] = useState(
-    getItem("Management URL")?.value ?? ""
+    data.auth.managementPlaneUrl
   )
-  const [clusterName, setClusterName] = useState(
-    getItem("Cluster name")?.value ?? ""
+  const [clusterName, setClusterName] = useState(data.auth.clusterName)
+  const [orgEmailDomain, setOrgEmailDomain] = useState(
+    data.auth.orgEmailDomain ?? ""
   )
+  const [oidcEnabled, setOidcEnabled] = useState(data.auth.oidc.enabled)
+  const [oidcIssuer, setOidcIssuer] = useState(data.auth.oidc.issuer)
+  const [oidcClientId, setOidcClientId] = useState(data.auth.oidc.clientId)
+  const [oidcClientSecret, setOidcClientSecret] = useState("")
+  const [oidcScopes, setOidcScopes] = useState(data.auth.oidc.scopes)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState<string | null>(null)
+  const [currentPassword, setCurrentPassword] = useState("")
+  const [newPassword, setNewPassword] = useState("")
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [passwordSaved, setPasswordSaved] = useState<string | null>(null)
   const showGeneral = activeSubsection !== "security"
   const showSecurity = activeSubsection === "security"
 
   useEffect(() => {
-    setManagementPlaneUrl(getItem("Management URL")?.value ?? "")
-    setClusterName(getItem("Cluster name")?.value ?? "")
+    setManagementPlaneUrl(data.auth.managementPlaneUrl)
+    setClusterName(data.auth.clusterName)
+    setOrgEmailDomain(data.auth.orgEmailDomain ?? "")
+    setOidcEnabled(data.auth.oidc.enabled)
+    setOidcIssuer(data.auth.oidc.issuer)
+    setOidcClientId(data.auth.oidc.clientId)
+    setOidcClientSecret("")
+    setOidcScopes(data.auth.oidc.scopes)
   }, [data])
 
   async function handleSave() {
@@ -72,8 +95,18 @@ function SettingsContent({
       await updatePlaneSettings({
         managementPlaneUrl: managementPlaneUrl.trim(),
         clusterName: clusterName.trim(),
+        orgEmailDomain: orgEmailDomain.trim() || null,
+        oidc: {
+          enabled: oidcEnabled,
+          issuer: oidcIssuer.trim(),
+          clientId: oidcClientId.trim(),
+          clientSecret: oidcClientSecret.trim() || undefined,
+          scopes: oidcScopes.trim(),
+        },
       })
       setSavedAt(new Date().toLocaleTimeString())
+      setOidcClientSecret("")
+      onReload()
     } catch (error) {
       setSaveError(
         error instanceof Error ? error.message : "Unable to update settings"
@@ -83,14 +116,29 @@ function SettingsContent({
     }
   }
 
-  const managementUrl = getItem("Management URL")?.value ?? ""
-  const clusterHosts = getItem("Cluster hosts")?.value ?? "0"
-  const managedApps = getItem("Managed apps")?.value ?? "0"
-  const managedStacks = getItem("Managed stacks")?.value ?? "0"
-  const localHost = getItem("Local host")?.value ?? "n/a"
-  const agentSecretKey = getItem("Agent secret key")?.value ?? "unknown"
-  const environment =
-    getItem("Cluster name")?.hint?.replace("Environment: ", "") ?? "n/a"
+  async function handleChangePassword() {
+    setPasswordSaving(true)
+    setPasswordError(null)
+    try {
+      await changeOperatorPassword(currentPassword, newPassword)
+      setCurrentPassword("")
+      setNewPassword("")
+      setPasswordSaved(new Date().toLocaleTimeString())
+    } catch (error) {
+      setPasswordError(
+        error instanceof Error ? error.message : "Unable to change password"
+      )
+    } finally {
+      setPasswordSaving(false)
+    }
+  }
+
+  const managementUrl = data.auth.managementPlaneUrl || "n/a"
+  const environment = data.auth.environment
+  const localHost = data.auth.localHostId
+  const agentSecretKey = data.auth.runnerSecretKeyConfigured
+    ? "configured"
+    : "missing"
 
   return (
     <div className="flex flex-col gap-4">
@@ -99,7 +147,7 @@ function SettingsContent({
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <MetricTile
               label="Management URL"
-              value={managementUrl || "n/a"}
+              value={managementUrl}
               note="Published control-plane origin"
             />
             <MetricTile
@@ -108,14 +156,14 @@ function SettingsContent({
               note={`Environment: ${environment}`}
             />
             <MetricTile
-              label="Local host"
-              value={localHost}
-              note="Host record running the plane"
+              label="Org domain"
+              value={data.auth.orgEmailDomain ?? "unset"}
+              note="Company email suffix for operator accounts"
             />
             <MetricTile
-              label="Last sync"
-              value={new Date(data.generatedAt).toLocaleTimeString()}
-              note="Latest settings snapshot"
+              label="OIDC"
+              value={data.auth.oidc.enabled ? "enabled" : "disabled"}
+              note={data.auth.oidc.issuer || "Federation is not configured"}
             />
           </div>
 
@@ -147,45 +195,82 @@ function SettingsContent({
             <section className="space-y-4">
               <div className="rounded-none border border-border bg-background p-4">
                 <div className="border-b border-border pb-4 text-lg font-semibold text-foreground">
-                  Management-plane scope
-                </div>
-                <div className="space-y-3 pt-4 text-sm text-muted-foreground">
-                  <RowPair label="Hosts" value={clusterHosts} />
-                  <RowPair label="Managed apps" value={managedApps} />
-                  <RowPair label="Managed stacks" value={managedStacks} />
-                  <RowPair label="Environment" value={environment} />
-                </div>
-              </div>
-
-              <div className="rounded-none border border-border bg-background p-4">
-                <div className="border-b border-border pb-4 text-lg font-semibold text-foreground">
                   Mutable settings
                 </div>
                 <div className="space-y-4 pt-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="management-plane-url">Management URL</Label>
-                    <Input
-                      id="management-plane-url"
-                      value={managementPlaneUrl}
-                      onChange={(event) =>
-                        setManagementPlaneUrl(event.target.value)
-                      }
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Agents and operators should point here for the control
-                      plane.
-                    </p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="cluster-name">Cluster name</Label>
-                    <Input
-                      id="cluster-name"
-                      value={clusterName}
-                      onChange={(event) => setClusterName(event.target.value)}
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      This is the operator-facing name for the plane.
-                    </p>
+                  <Field
+                    id="management-plane-url"
+                    label="Management URL"
+                    value={managementPlaneUrl}
+                    onChange={setManagementPlaneUrl}
+                    hint="Agents and operators should point here for the control plane."
+                  />
+                  <Field
+                    id="cluster-name"
+                    label="Cluster name"
+                    value={clusterName}
+                    onChange={setClusterName}
+                    hint="This is the operator-facing name for the plane."
+                  />
+                  <Field
+                    id="org-email-domain"
+                    label="Org email domain"
+                    value={orgEmailDomain}
+                    onChange={setOrgEmailDomain}
+                    hint="Example: company.com. Admin-created operators must match this suffix."
+                  />
+                  <div className="rounded-none border border-border p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-medium">OIDC federation</div>
+                        <div className="text-xs text-muted-foreground">
+                          Keep local admin login enabled while optionally allowing company SSO.
+                        </div>
+                      </div>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={oidcEnabled}
+                          onChange={(event) => setOidcEnabled(event.target.checked)}
+                        />
+                        Enabled
+                      </label>
+                    </div>
+                    <div className="mt-4 space-y-3">
+                      <Field
+                        id="oidc-issuer"
+                        label="OIDC issuer"
+                        value={oidcIssuer}
+                        onChange={setOidcIssuer}
+                        hint="Issuer URL used for discovery."
+                      />
+                      <Field
+                        id="oidc-client-id"
+                        label="OIDC client ID"
+                        value={oidcClientId}
+                        onChange={setOidcClientId}
+                        hint="Client identifier registered with your identity provider."
+                      />
+                      <Field
+                        id="oidc-client-secret"
+                        label="OIDC client secret"
+                        type="password"
+                        value={oidcClientSecret}
+                        onChange={setOidcClientSecret}
+                        hint={
+                          data.auth.oidc.clientSecretConfigured
+                            ? "Leave blank to keep the existing secret."
+                            : "Stored encrypted in the control plane state."
+                        }
+                      />
+                      <Field
+                        id="oidc-scopes"
+                        label="OIDC scopes"
+                        value={oidcScopes}
+                        onChange={setOidcScopes}
+                        hint="Usually openid profile email."
+                      />
+                    </div>
                   </div>
                   {saveError ? (
                     <p className="text-sm text-destructive">{saveError}</p>
@@ -197,14 +282,25 @@ function SettingsContent({
                   <Button
                     className="w-full rounded-none"
                     onClick={() => void handleSave()}
-                    disabled={
-                      saving ||
-                      !managementPlaneUrl.trim() ||
-                      !clusterName.trim()
-                    }
+                    disabled={saving || !managementPlaneUrl.trim() || !clusterName.trim()}
                   >
                     {saving ? "Saving..." : "Save settings"}
                   </Button>
+                </div>
+              </div>
+
+              <div className="rounded-none border border-border bg-background p-4">
+                <div className="border-b border-border pb-4 text-lg font-semibold text-foreground">
+                  Current plane
+                </div>
+                <div className="space-y-3 pt-4 text-sm text-muted-foreground">
+                  <RowPair label="Environment" value={environment} />
+                  <RowPair label="Local host" value={localHost} />
+                  <RowPair label="Agent key" value={agentSecretKey} />
+                  <RowPair
+                    label="OIDC secret"
+                    value={data.auth.oidc.clientSecretConfigured ? "configured" : "missing"}
+                  />
                 </div>
               </div>
             </section>
@@ -220,10 +316,13 @@ function SettingsContent({
                 Access posture
               </div>
               <div className="space-y-3 pt-4 text-sm text-muted-foreground">
-                <RowPair label="Login" value="username + password" />
+                <RowPair label="Login" value="local password + optional OIDC" />
                 <RowPair label="Session" value="database-backed" />
                 <RowPair label="Agent key" value={agentSecretKey} />
-                <RowPair label="Cookie restore" value="enabled" />
+                <RowPair
+                  label="Email policy"
+                  value={data.auth.orgEmailDomain ? `@${data.auth.orgEmailDomain}` : "unset"}
+                />
               </div>
             </div>
 
@@ -257,25 +356,87 @@ function SettingsContent({
 
           <section className="rounded-none border border-border bg-background p-4">
             <div className="border-b border-border pb-4 text-lg font-semibold text-foreground">
-              Security notes
+              Recovery and local password
             </div>
-            <div className="space-y-4 pt-4 text-sm text-muted-foreground">
-              <p>
-                Operator authentication is local to the control plane and backed
-                by persisted operator records and sessions.
+            <div className="space-y-4 pt-4">
+              <p className="text-sm text-muted-foreground">
+                Change your local password here. Admins can also set temporary
+                passwords for users from the management page.
               </p>
-              <p>
-                Runner-linked secret delivery depends on the agent secret key
-                and the bootstrap trust path between the host and the plane.
-              </p>
-              <p>
-                If the management URL changes, make sure runner install flows
-                and operator bookmarks follow it.
-              </p>
+              <div className="rounded-none border border-border p-4">
+                <div className="space-y-2">
+                  <Label htmlFor="current-password">Current password</Label>
+                  <Input
+                    id="current-password"
+                    type="password"
+                    value={currentPassword}
+                    onChange={(event) => setCurrentPassword(event.target.value)}
+                  />
+                </div>
+                <div className="mt-4 space-y-2">
+                  <Label htmlFor="new-password">New password</Label>
+                  <Input
+                    id="new-password"
+                    type="password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                  />
+                </div>
+                {passwordError ? (
+                  <p className="mt-3 text-sm text-destructive">{passwordError}</p>
+                ) : passwordSaved ? (
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    Password updated at {passwordSaved}
+                  </p>
+                ) : session?.mustChangePassword ? (
+                  <p className="mt-3 text-xs text-amber-600">
+                    Your account is marked to rotate its password on next login.
+                  </p>
+                ) : null}
+                <div className="mt-4">
+                  <Button
+                    onClick={() => void handleChangePassword()}
+                    disabled={
+                      passwordSaving || !currentPassword.trim() || !newPassword.trim()
+                    }
+                  >
+                    {passwordSaving ? "Updating..." : "Change password"}
+                  </Button>
+                </div>
+              </div>
             </div>
           </section>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function Field({
+  id,
+  label,
+  value,
+  onChange,
+  hint,
+  type = "text",
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (value: string) => void
+  hint: string
+  type?: string
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        type={type}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p className="text-xs text-muted-foreground">{hint}</p>
     </div>
   )
 }

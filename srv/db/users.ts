@@ -1,7 +1,12 @@
 export type OperatorRow = {
   id: string
   username: string
+  email: string | null
   password_hash: string
+  role: string
+  local_auth_enabled: number
+  must_change_password: number
+  oidc_subject: string | null
   created_at: number
   updated_at: number
   last_login_at: number | null
@@ -10,6 +15,10 @@ export type OperatorRow = {
 export type OperatorListRow = {
   id: string
   username: string
+  email: string | null
+  role: string
+  local_auth_enabled: number
+  must_change_password: number
   created_at: number
   last_login_at: number | null
 }

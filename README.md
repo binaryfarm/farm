@@ -30,7 +30,7 @@ The hosts page where you can see your hosts, see each indivdual hosts stats, iss
 
 ## Agents (llama.cpp)
 
-The list of running llama.cpp LLM agents in the cluster. This should allow you to choose an OpenAI-compatible agent and access it's OpenAI-compatible url. Add/Remove Models from the models page.
+The list of running llama.cpp LLM agents in the cluster. This should allow you to choose an OpenAI-compatible agent and access its OpenAI-compatible url. Add/Remove Models from the models page.
 
 ### List
 

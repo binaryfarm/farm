@@ -1,21 +1,31 @@
 import type { FormEvent } from "react"
-import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useEffect, useState } from "react"
+import { useNavigate, useSearchParams } from "react-router-dom"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { loginOperator } from "@/lib/farm-api"
+import { fetchAuthOptions, type AuthOptionsResponse, loginOperator } from "@/lib/farm-api"
 
 type FormSubmitEvent = FormEvent<HTMLFormElement>
 
 export function LoginPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [username, setUsername] = useState("admin")
   const [password, setPassword] = useState("")
-  const [loginError, setLoginError] = useState<string | null>(null)
+  const [loginError, setLoginError] = useState<string | null>(
+    searchParams.get("error")
+  )
   const [loginLoading, setLoginLoading] = useState(false)
+  const [authOptions, setAuthOptions] = useState<AuthOptionsResponse | null>(null)
+
+  useEffect(() => {
+    void fetchAuthOptions()
+      .then(setAuthOptions)
+      .catch(() => null)
+  }, [])
 
   async function handleLogin(event: FormSubmitEvent) {
     event.preventDefault()
@@ -35,7 +45,7 @@ export function LoginPage() {
   }
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-background text-foreground">
+    <main className="relative min-h-screen overflow-hidden bg-background text-foreground scrollbar-transparent">
       <div className="relative grid min-h-screen lg:grid-cols-[1.15fr_0.85fr]">
         <section className="flex items-center justify-center p-6 lg:p-10">
           <Card className="w-full max-w-lg border-border">
@@ -44,7 +54,7 @@ export function LoginPage() {
                 Binary Farm
               </CardTitle>
               <p className="text-sm text-muted-foreground">
-                Sign in with your operator credentials.
+                Sign in with your email address.
               </p>
             </CardHeader>
             <CardContent className="space-y-5 pt-6">
@@ -88,6 +98,25 @@ export function LoginPage() {
                   {loginLoading ? "Signing in..." : "Sign in"}
                 </Button>
               </form>
+
+              {authOptions?.oidc.enabled ? (
+                <div className="space-y-3 border-t border-border pt-5">
+                  <p className="text-xs text-muted-foreground">
+                    OIDC is enabled{authOptions.orgEmailDomain
+                      ? ` for @${authOptions.orgEmailDomain}`
+                      : ""}.
+                  </p>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => {
+                      window.location.href = "/api/auth/oidc/login"
+                    }}
+                  >
+                    Continue to sign-in
+                  </Button>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
         </section>

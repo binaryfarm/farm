@@ -60,6 +60,23 @@ export type PersistedSecret = {
 }
 
 export type ManagedDesiredStatus = "running" | "stopped"
+export type OperatorRole = "admin" | "operator"
+
+export type Operator = {
+  id: string
+  username: string
+  email: string | null
+  role: OperatorRole
+  localAuthEnabled: boolean
+  mustChangePassword: boolean
+  oidcSubject: string | null
+  createdAt: number
+  updatedAt: number
+  lastLoginAt: number | null
+}
+
+export type OperatorListItem = Omit<Operator, "updatedAt" | "oidcSubject">
+export type OperatorAuthRecord = Operator & { passwordHash: string }
 
 export type ManagedApp = {
   id: string
@@ -206,6 +223,12 @@ const migrations = [
   "ALTER TABLE agents RENAME TO runners",
   "ALTER TABLE activity_log RENAME COLUMN agent_id TO runner_id",
   "ALTER TABLE operator_users ADD COLUMN last_login_at INTEGER",
+  "ALTER TABLE operator_users ADD COLUMN email TEXT",
+  "ALTER TABLE operator_users ADD COLUMN role TEXT NOT NULL DEFAULT 'operator'",
+  "ALTER TABLE operator_users ADD COLUMN local_auth_enabled INTEGER NOT NULL DEFAULT 1",
+  "ALTER TABLE operator_users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE operator_users ADD COLUMN oidc_subject TEXT",
+  "CREATE UNIQUE INDEX idx_operator_users_email_unique ON operator_users (email)",
 ]
 
 for (const sql of migrations) {
@@ -232,6 +255,11 @@ const upsertStateStmt = db.query(`
     updated_at = excluded.updated_at
 `)
 
+const deleteStateStmt = db.query(`
+  DELETE FROM control_plane_state
+  WHERE key = ?
+`)
+
 export function readState(key: string) {
   return getStateStmt.get(key)?.value ?? null
 }
@@ -239,6 +267,10 @@ export function readState(key: string) {
 export function writeState(key: string, value: string) {
   const now = Date.now()
   upsertStateStmt.run(key, value, now, now)
+}
+
+export function deleteState(key: string) {
+  deleteStateStmt.run(key)
 }
 
 // ── Encryption ────────────────────────────────────────────────────────────────
@@ -291,20 +323,26 @@ export function decryptValue(ciphertext: string) {
 // ── Operator prepared statements ──────────────────────────────────────────────
 
 const getOperatorByUsernameStmt = db.query<OperatorRow, [string]>(`
-  SELECT id, username, password_hash, created_at, updated_at, last_login_at
+  SELECT id, username, email, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
   FROM operator_users
   WHERE username = ?
 `)
 
 const getOperatorByIdStmt = db.query<OperatorRow, [string]>(`
-  SELECT id, username, password_hash, created_at, updated_at, last_login_at
+  SELECT id, username, email, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
   FROM operator_users
   WHERE id = ?
 `)
 
+const getOperatorByEmailStmt = db.query<OperatorRow, [string]>(`
+  SELECT id, username, email, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
+  FROM operator_users
+  WHERE email = ?
+`)
+
 const insertOperatorStmt = db.query(`
-  INSERT INTO operator_users (id, username, password_hash, created_at, updated_at, last_login_at)
-  VALUES (?, ?, ?, ?, ?, NULL)
+  INSERT INTO operator_users (id, username, email, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
 `)
 
 const updateOperatorLoginStmt = db.query(`
@@ -313,37 +351,137 @@ const updateOperatorLoginStmt = db.query(`
   WHERE id = ?
 `)
 
+const updateOperatorPasswordStmt = db.query(`
+  UPDATE operator_users
+  SET password_hash = ?, must_change_password = ?, updated_at = ?
+  WHERE id = ?
+`)
+
+const updateOperatorOidcSubjectStmt = db.query(`
+  UPDATE operator_users
+  SET oidc_subject = ?, updated_at = ?
+  WHERE id = ?
+`)
+
 const listOperatorsStmt = db.query<OperatorListRow, []>(`
-  SELECT id, username, created_at, last_login_at
+  SELECT id, username, email, role, local_auth_enabled, must_change_password, created_at, last_login_at
   FROM operator_users
   ORDER BY username
 `)
 
+function normalizeOperatorEmail(email: string | null | undefined) {
+  const normalized = email?.trim().toLowerCase() || null
+  return normalized || null
+}
+
+function normalizeOperatorRole(role: string | null | undefined): OperatorRole {
+  return role === "admin" ? "admin" : "operator"
+}
+
+function mapOperator(row: OperatorRow): Operator {
+  return {
+    id: row.id,
+    username: row.username,
+    email: row.email,
+    role: normalizeOperatorRole(row.role),
+    localAuthEnabled: Boolean(row.local_auth_enabled),
+    mustChangePassword: Boolean(row.must_change_password),
+    oidcSubject: row.oidc_subject,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastLoginAt: row.last_login_at,
+  }
+}
+
+function mapOperatorAuth(row: OperatorRow): OperatorAuthRecord {
+  return {
+    ...mapOperator(row),
+    passwordHash: row.password_hash,
+  }
+}
+
 export function getOperatorByUsername(username: string) {
-  return getOperatorByUsernameStmt.get(username) ?? null
+  const row = getOperatorByUsernameStmt.get(username)
+  return row ? mapOperator(row) : null
+}
+
+export function getOperatorAuthByUsername(username: string) {
+  const row = getOperatorByUsernameStmt.get(username)
+  return row ? mapOperatorAuth(row) : null
 }
 
 export function getOperatorById(id: string) {
-  return getOperatorByIdStmt.get(id) ?? null
+  const row = getOperatorByIdStmt.get(id)
+  return row ? mapOperator(row) : null
 }
 
-export function insertOperator(
-  id: string,
-  username: string,
-  passwordHash: string,
+export function getOperatorAuthById(id: string) {
+  const row = getOperatorByIdStmt.get(id)
+  return row ? mapOperatorAuth(row) : null
+}
+
+export function getOperatorByEmail(email: string) {
+  const row = getOperatorByEmailStmt.get(normalizeOperatorEmail(email) || "")
+  return row ? mapOperator(row) : null
+}
+
+export function insertOperator(input: {
+  id: string
+  username: string
+  email?: string | null
+  passwordHash: string
+  role?: OperatorRole
+  localAuthEnabled?: boolean
+  mustChangePassword?: boolean
+  oidcSubject?: string | null
   now: number
-) {
-  insertOperatorStmt.run(id, username, passwordHash, now, now)
+}) {
+  insertOperatorStmt.run(
+    input.id,
+    input.username,
+    normalizeOperatorEmail(input.email),
+    input.passwordHash,
+    normalizeOperatorRole(input.role),
+    input.localAuthEnabled === false ? 0 : 1,
+    input.mustChangePassword ? 1 : 0,
+    input.oidcSubject?.trim() || null,
+    input.now,
+    input.now
+  )
+  return getOperatorById(input.id)
 }
 
 export function updateOperatorLogin(id: string, now: number) {
   updateOperatorLoginStmt.run(now, now, id)
 }
 
+export function updateOperatorPassword(
+  id: string,
+  passwordHash: string,
+  mustChangePassword: boolean,
+  now: number
+) {
+  updateOperatorPasswordStmt.run(passwordHash, mustChangePassword ? 1 : 0, now, id)
+  return getOperatorById(id)
+}
+
+export function updateOperatorOidcSubject(
+  id: string,
+  oidcSubject: string | null,
+  now: number
+) {
+  updateOperatorOidcSubjectStmt.run(oidcSubject?.trim() || null, now, id)
+  return getOperatorById(id)
+}
+
 export function listOperators() {
   return listOperatorsStmt.all().map((row) => ({
     id: row.id,
     username: row.username,
+    email: row.email,
+    role: normalizeOperatorRole(row.role),
+    localAuthEnabled: Boolean(row.local_auth_enabled),
+    mustChangePassword: Boolean(row.must_change_password),
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
   }))
@@ -370,6 +508,11 @@ const deleteSessionStmt = db.query(`
 const deleteExpiredSessionsStmt = db.query(`
   DELETE FROM operator_sessions
   WHERE expires_at <= ?
+`)
+
+const deleteSessionsForUserStmt = db.query(`
+  DELETE FROM operator_sessions
+  WHERE user_id = ?
 `)
 
 const touchSessionStmt = db.query(`
@@ -400,6 +543,10 @@ export function deleteExpiredSessions(now: number) {
   deleteExpiredSessionsStmt.run(now)
 }
 
+export function deleteSessionsForUser(userId: string) {
+  deleteSessionsForUserStmt.run(userId)
+}
+
 export function touchSession(id: string, now: number, expiresAt: number) {
   touchSessionStmt.run(now, expiresAt, id)
 }
@@ -414,13 +561,15 @@ function ensureBootstrapOperator() {
 
   const now = Date.now()
   const bootstrapPassword = generateToken(18)
-  insertOperatorStmt.run(
-    BOOTSTRAP_OPERATOR_ID,
-    BOOTSTRAP_OPERATOR_USERNAME,
-    hashSecret(bootstrapPassword),
+  insertOperator({
+    id: BOOTSTRAP_OPERATOR_ID,
+    username: BOOTSTRAP_OPERATOR_USERNAME,
+    passwordHash: hashSecret(bootstrapPassword),
+    role: "admin",
+    localAuthEnabled: true,
+    mustChangePassword: false,
     now,
-    now
-  )
+  })
   console.warn(
     `Binary Farm bootstrap operator credentials (shown once): ${BOOTSTRAP_OPERATOR_USERNAME} / ${bootstrapPassword}`
   )

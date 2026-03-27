@@ -55,3 +55,7 @@ export function operatorContext(request: Request) {
 export function operatorUsername(request: Request) {
   return operatorContext(request)?.user.username ?? null
 }
+
+export function operatorRole(request: Request) {
+  return operatorContext(request)?.user.role ?? null
+}

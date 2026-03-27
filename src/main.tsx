@@ -7,7 +7,7 @@ import "./index.css"
 import { TooltipProvider } from "@/components/ui/tooltip.tsx"
 import { router } from "./router.tsx"
 
-document.documentElement.classList.add("dark")
+document.documentElement.classList.add("dark", "scrollbar-transparent")
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -106,6 +106,14 @@ type SettingsResponse = {
     managementPlaneUrl: string
     runnerSecretKeyConfigured: boolean
     clusterName: string
+    orgEmailDomain: string | null
+    oidc: {
+      enabled: boolean
+      issuer: string
+      clientId: string
+      clientSecretConfigured: boolean
+      scopes: string
+    }
     localHostId: string
   }
   generatedAt: number
@@ -225,6 +233,7 @@ export type AgentsPageData = {
 export type AppRow = {
   id: string
   name: string
+  managed: boolean
   hostId: string | null
   hostName: string
   desiredStatus: "running" | "stopped"
@@ -440,6 +449,7 @@ export type StacksPageData = {
 
 export type SettingsPageData = {
   items: Array<{ label: string; value: string; hint: string }>
+  auth: SettingsResponse["settings"]
   generatedAt: number
 }
 
@@ -447,6 +457,10 @@ export type ManagementPageData = {
   operators: Array<{
     id: string
     username: string
+    email: string | null
+    role: "admin" | "operator"
+    localAuthEnabled: boolean
+    mustChangePassword: boolean
     createdAt: number
     lastLoginAt: number | null
   }>
@@ -1257,9 +1271,39 @@ export async function installHostBootstrap(
 export async function updatePlaneSettings(input: {
   managementPlaneUrl?: string
   clusterName?: string
+  orgEmailDomain?: string | null
+  oidc?: {
+    enabled?: boolean
+    issuer?: string
+    clientId?: string
+    clientSecret?: string | null
+    scopes?: string
+  }
 }) {
   return await patchJson<{ ok: true; settings: SettingsResponse["settings"] }>(
     `/api/settings`,
+    input
+  )
+}
+
+export async function createOperatorRecord(input: {
+  username: string
+  email: string
+  password: string
+  role?: "admin" | "operator"
+}) {
+  return await postJson<{ ok: true; operator: ManagementPageData["operators"][number] }>(
+    `/api/operators`,
+    input
+  )
+}
+
+export async function setOperatorPassword(
+  id: string,
+  input: { password: string; mustChangePassword?: boolean }
+) {
+  return await postJson<{ ok: true; operator: ManagementPageData["operators"][number] }>(
+    `/api/operators/${id}/password`,
     input
   )
 }
@@ -1499,6 +1543,7 @@ export async function loadAppsPageData(
   ])
 
   const runtimeContainers = flattenRuntimeContainers(hostsResponse.hosts)
+  const observedRuntimeContainerIds = new Set<string>()
   const apps = appsResponse.apps
     .filter(
       (app) =>
@@ -1515,10 +1560,12 @@ export async function loadAppsPageData(
             (container.name === app.name || container.image === app.image))
         )
       })
+      runtimeMatches.forEach((match) => observedRuntimeContainerIds.add(match.id))
 
       return {
         id: app.id,
         name: app.name,
+        managed: true,
         hostId: app.hostId,
         hostName: app.host?.name || app.hostId || "unassigned",
         desiredStatus: app.desiredStatus,
@@ -1565,10 +1612,49 @@ export async function loadAppsPageData(
         updatedText: formatRelativeTime(app.updatedAt),
       }
     })
-    .sort((a, b) => a.name.localeCompare(b.name))
+
+  const unmanagedApps = runtimeContainers
+    .filter(
+      (container) =>
+        !observedRuntimeContainerIds.has(container.id) &&
+        !isManagementLabels(container.labels) &&
+        !isManagementName(container.name) &&
+        !isManagementName(container.image)
+    )
+    .map((container) => ({
+      id: `runtime:${container.id}`,
+      name: container.name,
+      managed: false,
+      hostId: container.hostId,
+      hostName: container.hostName,
+      desiredStatus:
+        container.state === "running" ? "running" : "stopped",
+      image: container.image,
+      network: null,
+      restart: null,
+      stackName: "unmanaged",
+      stackId: null,
+      secrets: 0,
+      ports: container.ports,
+      volumes: container.mounts,
+      runtimeStatus: `${container.name}: ${container.state}`,
+      deploymentState: "unmanaged",
+      lastDeployedText: "runtime only",
+      lastDeployedBy: null,
+      lastDeployError: null,
+      commandPreview: "Unmanaged runtime container",
+      labels: container.labels,
+      runtimeContainerIds: [container.id],
+      runtimeContainerNames: [container.name],
+      updatedText: "live runtime",
+    } satisfies AppRow))
+
+  const rows = [...apps, ...unmanagedApps].sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )
 
   return {
-    apps,
+    apps: rows,
     hostOptions: hostsResponse.hosts
       .map((host) => ({ id: host.id, name: host.name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
@@ -1584,13 +1670,15 @@ export async function loadAppsPageData(
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     summary: {
-      total: apps.length,
-      running: apps.filter((app) => app.desiredStatus === "running").length,
-      stopped: apps.filter((app) => app.desiredStatus === "stopped").length,
+      total: rows.length,
+      running: rows.filter((app) => app.desiredStatus === "running").length,
+      stopped: rows.filter((app) => app.desiredStatus === "stopped").length,
       stacks: new Set(
-        apps.map((app) => app.stackName).filter((name) => name !== "manual")
+        rows
+          .map((app) => app.stackName)
+          .filter((name) => name !== "manual" && name !== "unmanaged")
       ).size,
-      hosts: new Set(apps.map((app) => app.hostName)).size,
+      hosts: new Set(rows.map((app) => app.hostName)).size,
     },
     generatedAt: Date.now(),
   }
@@ -2135,11 +2223,22 @@ export async function loadSettingsPageData(
         hint: "Compose groups tracked as first-class state.",
       },
       {
+        label: "Org email domain",
+        value: response.settings.orgEmailDomain ?? "unset",
+        hint: "New operators must match this company email suffix.",
+      },
+      {
+        label: "OIDC",
+        value: response.settings.oidc.enabled ? "enabled" : "disabled",
+        hint: response.settings.oidc.issuer || "Federation is not configured.",
+      },
+      {
         label: "Local host",
         value: response.settings.localHostId,
         hint: "The host record running the control plane.",
       },
     ],
+    auth: response.settings,
     generatedAt: response.generatedAt,
   }
 }

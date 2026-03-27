@@ -1,5 +1,6 @@
-import { getControlPlaneState, setControlPlaneState, recordActivity } from "../db/db"
+import { setControlPlaneState, getControlPlaneState, recordActivity } from "../db/db"
 import { ensureOperator, operatorUsername } from "../auth/session"
+import { getOrgEmailDomain, normalizeEmailDomain, setOidcSettings, setOrgEmailDomain } from "../auth/config"
 import { forbidden, json, unauthorized } from "../http/response"
 import { buildSettingsSnapshot } from "../settings/snapshot"
 import type { AppContext, RouteMap } from "./types"
@@ -31,6 +32,14 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
         const body = (await request.json().catch(() => ({}))) as {
           managementPlaneUrl?: string
           clusterName?: string
+          orgEmailDomain?: string | null
+          oidc?: {
+            enabled?: boolean
+            issuer?: string
+            clientId?: string
+            clientSecret?: string | null
+            scopes?: string
+          }
         }
 
         const managementPlaneUrl =
@@ -39,8 +48,18 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
             : body.managementPlaneUrl.trim()
         const clusterName =
           body.clusterName === undefined ? undefined : body.clusterName.trim()
+        const orgEmailDomain =
+          body.orgEmailDomain === undefined
+            ? undefined
+            : normalizeEmailDomain(body.orgEmailDomain)
+        const oidc = body.oidc
 
-        if (managementPlaneUrl === undefined && clusterName === undefined) {
+        if (
+          managementPlaneUrl === undefined &&
+          clusterName === undefined &&
+          orgEmailDomain === undefined &&
+          oidc === undefined
+        ) {
           return json({ ok: false, error: "No settings provided" }, { status: 400 })
         }
 
@@ -84,11 +103,40 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
           setControlPlaneState("cluster_name", clusterName)
         }
 
+        if (orgEmailDomain !== undefined) {
+          setOrgEmailDomain(orgEmailDomain)
+        }
+
+        if (oidc !== undefined) {
+          if (oidc.issuer !== undefined && oidc.issuer.trim()) {
+            const parsedIssuer = new URL(oidc.issuer)
+            if (parsedIssuer.protocol !== "http:" && parsedIssuer.protocol !== "https:") {
+              return json(
+                { ok: false, error: "OIDC issuer must use http or https" },
+                { status: 400 }
+              )
+            }
+          }
+
+          setOidcSettings({
+            enabled: oidc.enabled,
+            issuer: oidc.issuer,
+            clientId: oidc.clientId,
+            clientSecret: oidc.clientSecret,
+            scopes: oidc.scopes,
+          })
+        }
+
         recordActivity("settings.updated", {
           changedBy: operatorUsername(request),
           managementPlaneUrl:
             managementPlaneUrl ?? getControlPlaneState("management_plane_url"),
           clusterName: clusterName ?? getControlPlaneState("cluster_name"),
+          orgEmailDomain:
+            orgEmailDomain === undefined ? getOrgEmailDomain() : orgEmailDomain,
+          oidcEnabled: oidc?.enabled,
+          oidcIssuer: oidc?.issuer,
+          oidcClientId: oidc?.clientId,
         })
 
         return json({

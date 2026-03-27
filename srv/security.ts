@@ -4,7 +4,7 @@ import {
   BOOTSTRAP_OPERATOR_USERNAME,
   deleteExpiredSessions,
   deleteSession,
-  getOperatorByUsername,
+  getOperatorAuthByUsername,
   getOperatorById,
   getSessionById,
   insertSession,
@@ -38,14 +38,17 @@ export function verifyOperatorCredentials(username: string, password: string) {
     return null
   }
 
-  const user = getOperatorByUsername(normalizedUsername)
-  if (!user || !verifySecret(candidatePassword, user.password_hash)) {
+  const user = getOperatorAuthByUsername(normalizedUsername)
+  if (!user || !user.localAuthEnabled || !verifySecret(candidatePassword, user.passwordHash)) {
     return null
   }
 
   return {
     id: user.id,
     username: user.username,
+    email: user.email,
+    role: user.role,
+    mustChangePassword: user.mustChangePassword,
   }
 }
 
@@ -71,6 +74,13 @@ export function issueSessionToken(userId: string) {
     session: {
       id: sessionId,
       expiresAt,
+    },
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role,
+      mustChangePassword: user.mustChangePassword,
     },
   }
 }
@@ -114,6 +124,9 @@ export function verifySessionToken(token: string | null | undefined) {
     user: {
       id: user.id,
       username: user.username,
+      email: user.email,
+      role: user.role,
+      mustChangePassword: user.mustChangePassword,
     },
     session: {
       id: session.id,

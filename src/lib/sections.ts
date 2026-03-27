@@ -92,6 +92,7 @@ export const sections: SectionMeta[] = [
     subsections: [
       { id: "registry", label: "List", href: "/apps" },
       { id: "add", label: "Add", href: "/apps/add" },
+      { id: "logs", label: "Logs", href: "/apps/logs" },
     ],
   },
   {
@@ -206,7 +207,9 @@ export function subsectionFromPathname(
   const normalized = pathname.replace(/\/+$/, "") || "/"
   const current = sectionById[section]
   const match = current.subsections.find(
-    (subsection) => subsection.href === normalized
+    (subsection) =>
+      subsection.href === normalized ||
+      (subsection.href !== "/" && normalized.startsWith(`${subsection.href}/`))
   )
 
   return (

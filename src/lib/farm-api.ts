@@ -11,6 +11,9 @@ const SESSION_STORAGE_KEY = "binary-farm-operator-session"
 
 export type OperatorSession = {
   username: string
+  email?: string | null
+  role?: "admin" | "operator" | null
+  mustChangePassword?: boolean
   token?: string | null
 }
 
@@ -19,7 +22,25 @@ export type AuthLoginResponse = {
   session?: OperatorSession
   token?: string
   username?: string
-  user?: { username?: string }
+  user?: {
+    id?: string
+    username?: string
+    email?: string | null
+    role?: "admin" | "operator" | null
+    mustChangePassword?: boolean
+  }
+}
+
+export type AuthOptionsResponse = {
+  local: { enabled: boolean }
+  oidc: {
+    enabled: boolean
+    issuer: string
+    clientId: string
+    clientSecretConfigured: boolean
+    scopes: string
+  }
+  orgEmailDomain: string | null
 }
 
 let sessionCache: OperatorSession | null =
@@ -66,7 +87,13 @@ function readStoredSession(value: string | null) {
       return null
     }
 
-    return { username, token }
+    return {
+      username,
+      email: parsed.email?.trim() || null,
+      role: parsed.role ?? null,
+      mustChangePassword: Boolean(parsed.mustChangePassword),
+      token,
+    }
   } catch {
     return null
   }
@@ -102,6 +129,9 @@ export function setOperatorSession(session: OperatorSession | null) {
     session && session.username.trim()
       ? {
         username: session.username.trim(),
+        email: session.email?.trim() || null,
+        role: session.role ?? null,
+        mustChangePassword: Boolean(session.mustChangePassword),
         token: session.token?.trim() || null,
       }
       : null
@@ -126,7 +156,14 @@ function parseAuthSession(payload: AuthLoginResponse): OperatorSession {
     throw new Error("Invalid authentication response")
   }
 
-  return { username, token }
+  return {
+    username,
+    email: payload.session?.email?.trim() || payload.user?.email?.trim() || null,
+    role: payload.session?.role ?? payload.user?.role ?? null,
+    mustChangePassword:
+      payload.session?.mustChangePassword ?? payload.user?.mustChangePassword ?? false,
+    token,
+  }
 }
 
 export function resolveCsrfToken() {
@@ -242,6 +279,49 @@ export async function restoreOperatorSession(options: FarmApiOptions = {}) {
     headers: {
       accept: "application/json",
     },
+  })
+
+  const payload = await parseResponse<AuthLoginResponse>(response)
+  const session = parseAuthSession(payload)
+  setOperatorSession(session)
+  return session
+}
+
+export async function fetchAuthOptions(options: FarmApiOptions = {}) {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const baseUrl = resolveBaseUrl(options.baseUrl)
+  const response = await fetchImpl(buildUrl(baseUrl, "/api/auth/options"), {
+    method: "GET",
+    credentials: "same-origin",
+    headers: {
+      accept: "application/json",
+    },
+  })
+
+  return await parseResponse<AuthOptionsResponse>(response)
+}
+
+export async function changeOperatorPassword(
+  currentPassword: string,
+  newPassword: string,
+  options: FarmApiOptions = {}
+) {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const baseUrl = resolveBaseUrl(options.baseUrl)
+  const response = await fetchImpl(buildUrl(baseUrl, "/api/auth/password"), {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      ...(resolveOperatorToken()
+        ? { Authorization: `Bearer ${resolveOperatorToken()}` }
+        : {}),
+      ...(resolveCsrfToken()
+        ? { "X-Binary-Farm-CSRF": resolveCsrfToken() as string }
+        : {}),
+    },
+    body: JSON.stringify({ currentPassword, newPassword }),
   })
 
   const payload = await parseResponse<AuthLoginResponse>(response)

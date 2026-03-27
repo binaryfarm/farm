@@ -21,7 +21,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -52,7 +51,6 @@ import {
   deployManagedAppRecord,
   deployManagedStackRecord,
   loadAppsPageData,
-  fetchManagedAppLogs,
   runHostCommand,
   type AppsPageData,
   type AppRow,
@@ -66,7 +64,6 @@ import { sectionById } from "@/lib/sections"
 type BusyAction =
   | "toggle"
   | "deploy"
-  | "logs"
   | "restart"
   | "kill"
   | "delete"
@@ -110,13 +107,6 @@ export function AppsPage() {
   const [busyAction, setBusyAction] = useState<BusyAction>(null)
   const [result, setResult] = useState<string | null>(null)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
-  const [logSearch, setLogSearch] = useState("")
-  const [logTail, setLogTail] = useState("200")
-  const [logSince, setLogSince] = useState("")
-  const [logLoading, setLogLoading] = useState(false)
-  const [logError, setLogError] = useState<string | null>(null)
-  const [logOutput, setLogOutput] = useState("")
-  const [logNonce, setLogNonce] = useState(0)
 
   const selectedApp = useMemo(
     () => data?.apps.find((app) => app.id === selectedAppId) ?? null,
@@ -126,56 +116,6 @@ export function AppsPage() {
   useEffect(() => {
     setDialogOpen(activeSubsection === "add")
   }, [activeSubsection])
-
-  useEffect(() => {
-    if (!selectedApp) {
-      setResult(null)
-      setLogOutput("")
-      setLogError(null)
-      setLogSearch("")
-    }
-  }, [selectedApp])
-
-  useEffect(() => {
-    if (!selectedApp) {
-      return
-    }
-
-    const controller = new AbortController()
-    setLogLoading(true)
-    setLogError(null)
-
-    const tail = Number.parseInt(logTail, 10)
-
-    fetchManagedAppLogs(
-      selectedApp.id,
-      {
-        tail: Number.isFinite(tail) ? tail : 200,
-        since: logSince.trim() || undefined,
-        timestamps: true,
-      },
-      controller.signal
-    )
-      .then((response) => {
-        setLogOutput(response.logs || "")
-      })
-      .catch((error) => {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return
-        }
-
-        setLogError(
-          error instanceof Error ? error.message : "Unable to load logs"
-        )
-      })
-      .finally(() => {
-        setLogLoading(false)
-      })
-
-    return () => {
-      controller.abort()
-    }
-  }, [selectedApp?.id, logTail, logSince, logNonce])
 
   async function handleCreate() {
     setSubmitting(true)
@@ -272,6 +212,11 @@ export function AppsPage() {
   }
 
   async function handleToggleApp(app: AppRow) {
+    if (!app.managed) {
+      setResult("Unmanaged containers cannot change desired state from here.")
+      return
+    }
+
     setBusyAction("toggle")
     setResult(null)
     try {
@@ -292,14 +237,16 @@ export function AppsPage() {
   }
 
   async function handleDeployApp(app: AppRow) {
+    if (!app.managed) {
+      setResult("Unmanaged containers cannot be deployed from the registry.")
+      return
+    }
+
     setBusyAction("deploy")
     setResult(null)
     try {
       await deployManagedAppRecord(app.id)
       resource.reload()
-      if (selectedApp?.id === app.id) {
-        setLogNonce((value) => value + 1)
-      }
     } catch (error) {
       setResult(error instanceof Error ? error.message : "Unable to deploy app")
     } finally {
@@ -307,10 +254,7 @@ export function AppsPage() {
     }
   }
 
-  async function handleAppCommand(
-    kind: "logs" | "restart" | "kill",
-    app: AppRow
-  ) {
+  async function handleAppCommand(kind: "restart" | "kill", app: AppRow) {
     if (!app.hostId || !app.runtimeContainerIds[0]) {
       setResult("No observed runtime container is available for this app.")
       return
@@ -318,21 +262,14 @@ export function AppsPage() {
 
     const containerId = app.runtimeContainerIds[0]
     const command =
-      kind === "logs"
-        ? {
-            kind: "containers.logs",
-            id: containerId,
-            tail: 200,
-            timestamps: true,
-          }
-        : kind === "restart"
-          ? { kind: "containers.restart", id: containerId, timeoutSeconds: 10 }
-          : {
-              kind: "containers.remove",
-              id: containerId,
-              force: true,
-              volumes: false,
-            }
+      kind === "restart"
+        ? { kind: "containers.restart", id: containerId, timeoutSeconds: 10 }
+        : {
+          kind: "containers.remove",
+          id: containerId,
+          force: true,
+          volumes: false,
+        }
 
     setBusyAction(kind)
     setResult(null)
@@ -342,9 +279,6 @@ export function AppsPage() {
         JSON.stringify(response.result ?? response, null, 2).slice(0, 4000)
       )
       resource.reload()
-      if (kind === "logs" && selectedApp?.id === app.id) {
-        setLogNonce((value) => value + 1)
-      }
     } catch (error) {
       setResult(
         error instanceof Error ? error.message : "Unable to run command"
@@ -356,6 +290,12 @@ export function AppsPage() {
 
   async function handleDeleteApp() {
     if (!deleteTargetId) return
+    const target = data?.apps.find((app) => app.id === deleteTargetId)
+    if (!target?.managed) {
+      setResult("Unmanaged containers cannot be deleted from the managed registry.")
+      setDeleteTargetId(null)
+      return
+    }
     setBusyAction("delete")
     setResult(null)
     try {
@@ -402,6 +342,7 @@ export function AppsPage() {
           data={data}
           onReload={resource.reload}
           onOpen={(id) => setSelectedAppId(id)}
+          onLogs={(id) => navigateSubsection(`/apps/logs/${encodeURIComponent(id)}`)}
           onDeploy={(id) => {
             const app = data.apps.find((item) => item.id === id)
             if (app) {
@@ -758,6 +699,12 @@ export function AppsPage() {
           {selectedApp ? (
             <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 pt-0">
               <div className="flex flex-wrap gap-2">
+                <Badge
+                  variant={selectedApp.managed ? "outline" : "secondary"}
+                  className="rounded-none"
+                >
+                  {selectedApp.managed ? "managed" : "unmanaged"}
+                </Badge>
                 <Badge variant="secondary" className="rounded-none">
                   {selectedApp.deploymentState}
                 </Badge>
@@ -872,7 +819,7 @@ export function AppsPage() {
                   variant="outline"
                   className="rounded-none"
                   onClick={() => void handleDeployApp(selectedApp)}
-                  disabled={busyAction === "deploy"}
+                  disabled={busyAction === "deploy" || !selectedApp.managed}
                 >
                   {busyAction === "deploy" ? "Deploying..." : "Deploy"}
                 </Button>
@@ -880,24 +827,26 @@ export function AppsPage() {
                   variant="outline"
                   className="rounded-none"
                   onClick={() => void handleToggleApp(selectedApp)}
-                  disabled={busyAction === "toggle"}
+                  disabled={busyAction === "toggle" || !selectedApp.managed}
                 >
                   {busyAction === "toggle"
                     ? "Updating..."
-                    : selectedApp.desiredStatus === "running"
-                      ? "Stop app"
-                      : "Start app"}
+                    : !selectedApp.managed
+                      ? "Unmanaged"
+                      : selectedApp.desiredStatus === "running"
+                        ? "Stop app"
+                        : "Start app"}
                 </Button>
                 <Button
                   variant="outline"
                   className="rounded-none"
-                  onClick={() => void handleAppCommand("logs", selectedApp)}
-                  disabled={
-                    busyAction === "logs" ||
-                    !selectedApp.runtimeContainerIds.length
+                  onClick={() =>
+                    navigateSubsection(
+                      `/apps/logs/${encodeURIComponent(selectedApp.id)}`
+                    )
                   }
                 >
-                  {busyAction === "logs" ? "Loading logs..." : "Logs"}
+                  Logs
                 </Button>
                 <Button
                   variant="outline"
@@ -925,6 +874,7 @@ export function AppsPage() {
                   variant="destructive"
                   className="rounded-none"
                   onClick={() => setDeleteTargetId(selectedApp.id)}
+                  disabled={!selectedApp.managed}
                 >
                   Delete
                 </Button>
@@ -935,68 +885,6 @@ export function AppsPage() {
                 >
                   Close
                 </Button>
-              </div>
-
-              <div className="space-y-3 rounded-none border border-border bg-background p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs tracking-[0.2em] text-muted-foreground uppercase">
-                      Logs
-                    </div>
-                    <div className="text-sm text-muted-foreground">
-                      Searchable runtime logs for the selected app.
-                    </div>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setLogNonce((value) => value + 1)}
-                    disabled={logLoading}
-                  >
-                    <RiRefreshLine className="size-4" />
-                    Refresh
-                  </Button>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="log-search">Search</Label>
-                    <Input
-                      id="log-search"
-                      value={logSearch}
-                      onChange={(event) => setLogSearch(event.target.value)}
-                      placeholder="error, timeout, request id"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="log-tail">Tail</Label>
-                    <Input
-                      id="log-tail"
-                      value={logTail}
-                      onChange={(event) => setLogTail(event.target.value)}
-                      placeholder="200"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="log-since">Since</Label>
-                    <Input
-                      id="log-since"
-                      value={logSince}
-                      onChange={(event) => setLogSince(event.target.value)}
-                      placeholder="2026-03-26T18:00:00Z"
-                    />
-                  </div>
-                </div>
-
-                {logError ? (
-                  <p className="text-sm text-destructive">{logError}</p>
-                ) : null}
-
-                <FilteredLogView
-                  query={logSearch}
-                  logs={logOutput}
-                  loading={logLoading}
-                />
               </div>
             </div>
           ) : null}
@@ -1009,20 +897,16 @@ export function AppsPage() {
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Delete app</DialogTitle>
-            <DialogDescription>
-              This removes the desired-state record. Any live container must be
-              handled separately.
-            </DialogDescription>
+            <DialogTitle>Delete</DialogTitle>
           </DialogHeader>
           <div className="space-y-1 text-sm text-muted-foreground">
             <div className="text-foreground">
               {data?.apps.find((app) => app.id === deleteTargetId)?.name ??
-                "Selected app"}
+                "Selected"}
             </div>
             <p>
               {data?.apps.find((app) => app.id === deleteTargetId)?.image ??
-                "No app selected."}
+                "No selection."}
             </p>
           </div>
           <DialogFooter>
@@ -1046,6 +930,7 @@ function AppsContent({
   data,
   onReload,
   onOpen,
+  onLogs,
   onDeploy,
   onToggle,
   onDelete,
@@ -1053,6 +938,7 @@ function AppsContent({
   data: AppsPageData
   onReload: () => void
   onOpen: (id: string) => void
+  onLogs: (id: string) => void
   onDeploy: (id: string) => void
   onToggle: (id: string) => void
   onDelete: (id: string) => void
@@ -1098,6 +984,7 @@ function AppsContent({
     filteredApps.length > 0 &&
     filteredApps.every((app) => selectedIds.includes(app.id))
   const selectedApps = data.apps.filter((app) => selectedIds.includes(app.id))
+  const selectedManagedApps = selectedApps.filter((app) => app.managed)
 
   function toggleRow(id: string, checked: boolean) {
     setSelectedIds((current) =>
@@ -1111,8 +998,8 @@ function AppsContent({
     setSelectedIds((current) =>
       checked
         ? Array.from(
-            new Set([...current, ...filteredApps.map((app) => app.id)])
-          )
+          new Set([...current, ...filteredApps.map((app) => app.id)])
+        )
         : current.filter((id) => !filteredApps.some((app) => app.id === id))
     )
   }
@@ -1163,6 +1050,9 @@ function AppsContent({
             <Badge variant="outline" className="rounded-none">
               {selectedApps.length} selected
             </Badge>
+            <Badge variant="outline" className="rounded-none">
+              {filteredApps.filter((app) => !app.managed).length} unmanaged
+            </Badge>
             <Button variant="outline" size="sm" onClick={onReload}>
               <RiRefreshLine className="size-4" />
               Refresh
@@ -1181,7 +1071,8 @@ function AppsContent({
                 variant="outline"
                 size="sm"
                 className="rounded-none"
-                onClick={() => selectedApps.forEach((app) => onDeploy(app.id))}
+                onClick={() => selectedManagedApps.forEach((app) => onDeploy(app.id))}
+                disabled={selectedManagedApps.length === 0}
               >
                 Deploy selected
               </Button>
@@ -1189,7 +1080,8 @@ function AppsContent({
                 variant="outline"
                 size="sm"
                 className="rounded-none"
-                onClick={() => selectedApps.forEach((app) => onToggle(app.id))}
+                onClick={() => selectedManagedApps.forEach((app) => onToggle(app.id))}
+                disabled={selectedManagedApps.length === 0}
               >
                 Toggle desired state
               </Button>
@@ -1250,7 +1142,10 @@ function AppsContent({
                 </TableRow>
               ) : (
                 filteredApps.map((app) => (
-                  <TableRow key={app.id}>
+                  <TableRow
+                    key={app.id}
+                    className={app.managed ? undefined : "bg-muted/40"}
+                  >
                     <TableCell className="align-top">
                       <Checkbox
                         checked={selectedIds.includes(app.id)}
@@ -1268,6 +1163,12 @@ function AppsContent({
                       >
                         <div className="flex items-center gap-2">
                           <span className="font-medium">{app.name}</span>
+                          <Badge
+                            variant={app.managed ? "outline" : "secondary"}
+                            className="rounded-none"
+                          >
+                            {app.managed ? "managed" : "unmanaged"}
+                          </Badge>
                           {app.name.includes("/") ? (
                             <Badge variant="outline" className="rounded-none">
                               {app.name.split("/")[0]}
@@ -1278,7 +1179,10 @@ function AppsContent({
                           {app.image}
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          <Badge variant="secondary" className="rounded-none">
+                          <Badge
+                            variant={app.managed ? "secondary" : "outline"}
+                            className="rounded-none"
+                          >
                             {app.stackName}
                           </Badge>
                           <Badge variant="outline" className="rounded-none">
@@ -1307,10 +1211,6 @@ function AppsContent({
                               DOMAIN: {app.labels.DOMAIN || app.labels.domain}
                             </Badge>
                           ) : null}
-                          <Badge variant="outline" className="rounded-none">
-                            {app.secrets} secret
-                            {app.secrets === 1 ? "" : "s"}
-                          </Badge>
                         </div>
                       </button>
                     </TableCell>
@@ -1324,12 +1224,17 @@ function AppsContent({
                     </TableCell>
                     <TableCell className="align-top">
                       <div className="space-y-2">
-                        <DeploymentBadge state={app.deploymentState} />
+                        <DeploymentBadge
+                          state={app.deploymentState}
+                          managed={app.managed}
+                        />
                         <Badge
                           variant="outline"
                           className="rounded-none capitalize"
                         >
-                          desired {app.desiredStatus}
+                          {app.managed
+                            ? `desired ${app.desiredStatus}`
+                            : `runtime ${app.desiredStatus}`}
                         </Badge>
                         {app.lastDeployError ? (
                           <p className="max-w-xs text-xs text-destructive">
@@ -1366,7 +1271,15 @@ function AppsContent({
                         <Button
                           variant="outline"
                           size="sm"
+                          onClick={() => onLogs(app.id)}
+                        >
+                          Logs
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
                           onClick={() => onDeploy(app.id)}
+                          disabled={!app.managed}
                         >
                           Deploy
                         </Button>
@@ -1374,6 +1287,7 @@ function AppsContent({
                           variant="outline"
                           size="sm"
                           onClick={() => onToggle(app.id)}
+                          disabled={!app.managed}
                         >
                           {app.desiredStatus === "running" ? "Stop" : "Start"}
                         </Button>
@@ -1381,6 +1295,7 @@ function AppsContent({
                           variant="outline"
                           size="sm"
                           onClick={() => onDelete(app.id)}
+                          disabled={!app.managed}
                         >
                           Delete
                         </Button>
@@ -1397,7 +1312,17 @@ function AppsContent({
   )
 }
 
-function DeploymentBadge({ state }: { state: string }) {
+function DeploymentBadge({
+  state,
+  managed,
+}: {
+  state: string
+  managed: boolean
+}) {
+  if (!managed || state === "unmanaged") {
+    return <Badge variant="outline">Unmanaged</Badge>
+  }
+
   if (state === "failed") {
     return <Badge variant="destructive">Failed</Badge>
   }
@@ -1438,34 +1363,6 @@ function parseAppImageSha(image: string) {
   }
 
   return digest.slice(0, 12)
-}
-
-function FilteredLogView({
-  query,
-  logs,
-  loading,
-}: {
-  query: string
-  logs: string
-  loading: boolean
-}) {
-  const needle = query.trim().toLowerCase()
-  const filtered = needle
-    ? logs
-        .split("\n")
-        .filter((line) => line.toLowerCase().includes(needle))
-        .join("\n")
-    : logs
-
-  return (
-    <pre className="max-h-72 overflow-auto rounded-none border border-border bg-background p-4 text-xs text-foreground">
-      <code>
-        {loading
-          ? "Loading logs..."
-          : filtered || "No logs match the current filter."}
-      </code>
-    </pre>
-  )
 }
 
 function AppsLoading() {

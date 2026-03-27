@@ -1,4 +1,5 @@
 import { getControlPlaneState } from "../db/db"
+import { getOidcSettingsSnapshot, getOrgEmailDomain } from "../auth/config"
 
 export function buildSettingsSnapshot(origin: string, localHostId: string) {
   return {
@@ -6,6 +7,8 @@ export function buildSettingsSnapshot(origin: string, localHostId: string) {
     managementPlaneUrl: getControlPlaneState("management_plane_url") || origin,
     runnerSecretKeyConfigured: Boolean(getControlPlaneState("control_plane_key")),
     clusterName: getControlPlaneState("cluster_name") || "Binary Farm",
+    orgEmailDomain: getOrgEmailDomain(),
+    oidc: getOidcSettingsSnapshot(),
     localHostId,
   }
 }

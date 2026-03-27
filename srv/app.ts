@@ -8,8 +8,7 @@ import {
 } from "./runtime/local"
 import { hostSnapshot, type HostRuntimeState } from "./runtime/state"
 import { html, json } from "./http/response"
-import { operatorUsername } from "./auth/session"
-import { BOOTSTRAP_OPERATOR_USERNAME } from "./security"
+import { operatorRole } from "./auth/session"
 import { handleDashboardMessage, handleDashboardOpen, handleDashboardUpgrade } from "./ws/dashboard"
 import {
   handleRunnerClose,
@@ -40,7 +39,7 @@ const port = Number(process.env.PORT || 3000)
 const localHostId = process.env.BINARY_FARM_LOCAL_HOST_ID || "local"
 
 function isAdminOperator(request: Request) {
-  return operatorUsername(request) === BOOTSTRAP_OPERATOR_USERNAME
+  return operatorRole(request) === "admin"
 }
 
 function requestIsSecure(request: Request) {
