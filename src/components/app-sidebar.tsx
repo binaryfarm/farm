@@ -17,7 +17,14 @@ import {
 } from "@remixicon/react"
 import { NavLink, useLocation } from "react-router-dom"
 
-import { sectionGroups, sections, sectionFromPathname, type AppSection } from "@/lib/sections"
+import type { OperatorSession } from "@/lib/farm-api"
+import { SidebarUserMenu } from "@/components/sidebar-user-menu"
+import {
+  sectionGroups,
+  sections,
+  sectionFromPathname,
+  type AppSection,
+} from "@/lib/sections"
 import {
   Sidebar,
   SidebarContent,
@@ -43,8 +50,8 @@ const navigationIcons: Record<
   hosts: RiServerLine,
   agents: RiCpuLine,
   apps: RiApps2Line,
-  catalog: RiBookOpenLine,
   stacks: RiFolderSharedLine,
+  catalog: RiBookOpenLine,
   images: RiImageLine,
   secrets: RiKey2Line,
   network: RiRouterLine,
@@ -52,7 +59,17 @@ const navigationIcons: Record<
   settings: RiSettings3Line,
 }
 
-export function AppSidebar() {
+export function AppSidebar({
+  session,
+  onOpenManagement,
+  onOpenSettings,
+  onLogout,
+}: {
+  session: OperatorSession
+  onOpenManagement: () => void
+  onOpenSettings: () => void
+  onLogout: () => void
+}) {
   const location = useLocation()
   const activeSection = sectionFromPathname(location.pathname)
 
@@ -124,9 +141,12 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className="border-t border-sidebar-border px-2 py-3">
-        <div className="border border-sidebar-border bg-sidebar px-3 py-2 text-xs text-sidebar-foreground/70 group-data-[collapsible=icon]:hidden">
-          Desired state, runner mesh, runtime feedback
-        </div>
+        <SidebarUserMenu
+          session={session}
+          onOpenManagement={onOpenManagement}
+          onOpenSettings={onOpenSettings}
+          onLogout={onLogout}
+        />
       </SidebarFooter>
     </Sidebar>
   )

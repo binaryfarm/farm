@@ -286,15 +286,32 @@ export function AppsPage() {
   async function handleDeleteApp() {
     if (!deleteTargetId) return
     const target = data?.apps.find((app) => app.id === deleteTargetId)
-    if (!target?.managed) {
-      setResult(
-        "Unmanaged containers cannot be deleted from the managed registry."
-      )
-      setDeleteTargetId(null)
-      return
-    }
     setBusyAction("delete")
     setResult(null)
+
+    if (!target?.managed) {
+      // Unmanaged: remove the live container via runner
+      try {
+        if (!target?.hostId || !target?.runtimeContainerIds[0]) {
+          setResult("No runtime container found for this app.")
+          return
+        }
+        await runHostCommand(target.hostId, {
+          kind: "containers.remove",
+          id: target.runtimeContainerIds[0],
+          force: true,
+          volumes: false,
+        })
+        setDeleteTargetId(null)
+        resource.reload()
+      } catch (error) {
+        setResult(error instanceof Error ? error.message : "Unable to remove container")
+      } finally {
+        setBusyAction(null)
+      }
+      return
+    }
+
     try {
       await deleteManagedAppRecord(deleteTargetId)
       if (selectedApp?.id === deleteTargetId) {
@@ -1284,7 +1301,6 @@ function AppsContent({
                           variant="outline"
                           size="sm"
                           onClick={() => onDelete(app.id)}
-                          disabled={!app.managed}
                         >
                           Delete
                         </Button>

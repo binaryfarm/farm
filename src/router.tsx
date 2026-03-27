@@ -57,57 +57,69 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
+        handle: { subsection: "metrics" },
         loader: ({ request }) => loadDashboardData(request.signal),
         element: <DashboardPage />,
       },
       {
         path: "dashboard/resources",
+        handle: { subsection: "resources" },
         loader: ({ request }) => loadDashboardData(request.signal),
         element: <DashboardPage />,
       },
       {
         path: "dashboard/top-apps",
+        handle: { subsection: "top-apps" },
         loader: ({ request }) => loadDashboardData(request.signal),
         element: <DashboardPage />,
       },
       {
         path: "dashboard/activity",
+        handle: { subsection: "activity" },
         loader: ({ request }) => loadDashboardData(request.signal),
         element: <DashboardPage />,
       },
       {
         path: "hosts",
+        handle: { subsection: "inventory" },
         loader: ({ request }) => loadHostPageData(request.signal),
         element: <HostsPage />,
       },
       {
         path: "hosts/runners",
+        handle: { subsection: "bootstrap" },
         loader: ({ request }) => loadHostPageData(request.signal),
         element: <HostsPage />,
       },
       {
         path: "hosts/swarm",
+        handle: { subsection: "swarm" },
         element: <SwarmPage />,
       },
       {
         path: "hosts/add",
+        handle: { subsection: "add" },
         loader: ({ request }) => loadHostPageData(request.signal),
         element: <HostsPage />,
       },
       {
         path: "agents",
+        handle: { subsection: "list" },
         element: <AgentsPage />,
       },
       {
         path: "agents/models",
+        handle: { subsection: "models" },
         element: <AgentsPage />,
       },
       {
         path: "apps",
+        handle: { subsection: "registry" },
         element: <AppsPage />,
       },
       {
         path: "apps/add",
+        handle: { subsection: "add" },
         element: <AppsPage />,
       },
       {
@@ -116,10 +128,12 @@ export const router = createBrowserRouter([
       },
       {
         path: "apps/logs/:appId",
+        handle: { subsection: "logs" },
         element: <AppLogsPage />,
       },
       {
         path: "apps/registry",
+        handle: { subsection: "images" },
         element: <AppRegistryPage />,
       },
       {
@@ -129,70 +143,87 @@ export const router = createBrowserRouter([
       },
       {
         path: "stacks",
+        handle: { subsection: "registry" },
         element: <StacksPage />,
       },
       {
         path: "stacks/add",
+        handle: { subsection: "add" },
         element: <StacksPage />,
       },
       {
         path: "stacks/history",
+        handle: { subsection: "history" },
         element: <StacksPage />,
       },
       {
         path: "images",
+        handle: { subsection: "catalog" },
         element: <ImagesPage />,
       },
       {
         path: "images/pull",
+        handle: { subsection: "pull" },
         element: <ImagesPage />,
       },
       {
         path: "secrets",
+        handle: { subsection: "registry" },
         element: <SecretsPage />,
       },
       {
         path: "secrets/add",
+        handle: { subsection: "add" },
         element: <SecretsPage />,
       },
       {
         path: "secrets/scopes",
+        handle: { subsection: "scopes" },
         element: <SecretsPage />,
       },
       {
         path: "network",
+        handle: { subsection: "registry" },
         element: <NetworkPage />,
       },
       {
         path: "network/fabric",
+        handle: { subsection: "fabric" },
         element: <NetworkPage />,
       },
       {
         path: "network/hosts",
+        handle: { subsection: "hosts" },
         element: <NetworkPage />,
       },
       {
         path: "volumes",
+        handle: { subsection: "registry" },
         element: <VolumesPage />,
       },
       {
         path: "volumes/usage",
+        handle: { subsection: "usage" },
         element: <VolumesPage />,
       },
       {
         path: "settings",
+        handle: { subsection: "general" },
         element: <SettingsPage />,
       },
       {
         path: "settings/security",
+        handle: { subsection: "security" },
         element: <SettingsPage />,
       },
       {
         path: "management",
+        handle: { subsection: "operators" },
         element: <ManagementPage />,
       },
       {
         path: "management/activity",
+        handle: { subsection: "activity" },
         element: <ManagementPage />,
       },
     ],

@@ -17,6 +17,79 @@ import {
 import { useSectionRouteState } from "@/lib/route-state"
 import { sectionById } from "@/lib/sections"
 
+// ─── ANSI color rendering ────────────────────────────────────────────────────
+
+const ANSI_ESCAPE_RE = /\x1b\[([0-9;]*)m/g
+
+const ANSI_FG: Record<number, string> = {
+  30: "#4b5563",
+  31: "#ef4444",
+  32: "#22c55e",
+  33: "#eab308",
+  34: "#60a5fa",
+  35: "#c084fc",
+  36: "#22d3ee",
+  37: "#d1d5db",
+  90: "#9ca3af",
+  91: "#f87171",
+  92: "#4ade80",
+  93: "#fde047",
+  94: "#93c5fd",
+  95: "#d8b4fe",
+  96: "#67e8f9",
+  97: "#f9fafb",
+}
+
+interface AnsiSegment {
+  text: string
+  fg?: string
+  bold?: boolean
+  dim?: boolean
+}
+
+function parseAnsiLine(line: string): AnsiSegment[] {
+  const segments: AnsiSegment[] = []
+  let style: { fg?: string; bold?: boolean; dim?: boolean } = {}
+  let lastIndex = 0
+
+  for (const match of line.matchAll(ANSI_ESCAPE_RE)) {
+    const idx = match.index ?? 0
+    if (idx > lastIndex) {
+      segments.push({ text: line.slice(lastIndex, idx), ...style })
+    }
+    lastIndex = idx + match[0].length
+
+    const codes = match[1] ? match[1].split(";").map(Number) : [0]
+    for (let i = 0; i < codes.length; i++) {
+      const code = codes[i]
+      if (code === 0) {
+        style = {}
+      } else if (code === 1) {
+        style = { ...style, bold: true }
+      } else if (code === 2) {
+        style = { ...style, dim: true }
+      } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
+        style = { ...style, fg: ANSI_FG[code] }
+      } else if (code === 39) {
+        const { fg: _fg, ...rest } = style
+        style = rest
+      } else if (code === 38 && codes[i + 1] === 5) {
+        i += 2 // 256-color — skip
+      } else if (code === 38 && codes[i + 1] === 2) {
+        i += 4 // truecolor — skip
+      }
+    }
+  }
+
+  if (lastIndex < line.length) {
+    segments.push({ text: line.slice(lastIndex), ...style })
+  }
+
+  return segments.length > 0 ? segments : [{ text: line }]
+}
+
+// ─── Page ────────────────────────────────────────────────────────────────────
+
 export function AppLogsPage() {
   const { activeSubsection } = useSectionRouteState("apps")
   const { appId } = useParams<{ appId: string }>()
@@ -121,7 +194,7 @@ export function AppLogsPage() {
 
       {resource.data ? (
         app ? (
-          <div className="flex flex-col gap-2 max-w-[75vw] max-h-[80vh]">
+          <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-border bg-background p-4">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -213,6 +286,8 @@ export function AppLogsPage() {
   )
 }
 
+// ─── Log view ────────────────────────────────────────────────────────────────
+
 function FilteredLogView({
   query,
   logs,
@@ -223,23 +298,56 @@ function FilteredLogView({
   loading: boolean
 }) {
   const needle = query.trim().toLowerCase()
+  const lines = logs.split("\n")
   const filtered = needle
-    ? logs
-      .split("\n")
-      .filter((line) => line.toLowerCase().includes(needle))
-      .join("\n")
-    : logs
+    ? lines.filter((line) => line.toLowerCase().includes(needle))
+    : lines
 
   return (
-    <pre className="min-h-[40vh] overflow-auto rounded-none border border-border bg-background p-4 text-xs text-foreground scrollbar-transparent">
-      <code>
-        {loading
-          ? "Loading logs..."
-          : filtered || "No logs match the current filter."}
-      </code>
+    <pre className="h-[60vh] overflow-auto rounded-none border border-border bg-background p-4 text-xs text-foreground scrollbar-transparent">
+      {loading && !logs ? (
+        <span className="text-muted-foreground">Loading logs...</span>
+      ) : filtered.length === 0 || (filtered.length === 1 && !filtered[0]) ? (
+        <span className="text-muted-foreground">
+          No logs match the current filter.
+        </span>
+      ) : (
+        filtered.map((line, i) => (
+          <div key={i}>
+            <AnsiLine text={line} />
+          </div>
+        ))
+      )}
     </pre>
   )
 }
+
+function AnsiLine({ text }: { text: string }) {
+  const segments = parseAnsiLine(text)
+
+  if (segments.length === 1 && !segments[0].fg && !segments[0].bold && !segments[0].dim) {
+    return <>{segments[0].text}</>
+  }
+
+  return (
+    <>
+      {segments.map((seg, i) => (
+        <span
+          key={i}
+          style={{
+            color: seg.fg,
+            fontWeight: seg.bold ? 600 : undefined,
+            opacity: seg.dim ? 0.5 : undefined,
+          }}
+        >
+          {seg.text}
+        </span>
+      ))}
+    </>
+  )
+}
+
+// ─── Scaffolding ─────────────────────────────────────────────────────────────
 
 function LogsLoading() {
   return <Skeleton className="h-[70vh] rounded-none" />

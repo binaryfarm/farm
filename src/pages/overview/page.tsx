@@ -4,34 +4,55 @@ import { StatGrid } from "@/components/stat-grid"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
+import { sectionById } from "@/lib/sections"
 import { useLoaderData } from "react-router-dom"
+import { useSectionRouteState } from "@/lib/route-state"
 import type { DashboardPageData } from "@/lib/section-data"
 
 export function DashboardPage() {
   const data = useLoaderData<DashboardPageData>()
+  const { activeSubsection } = useSectionRouteState("dashboard")
 
   return (
-    <PageShell eyebrow="Overview" title="Dashboard">
-      <DashboardContent data={data} />
+    <PageShell
+      eyebrow="Overview"
+      title="Dashboard"
+      subsections={sectionById.dashboard.subsections}
+      activeSubsection={activeSubsection}
+    >
+      <DashboardContent data={data} activeSubsection={activeSubsection} />
     </PageShell>
   )
 }
 
-function DashboardContent({ data }: { data: DashboardPageData }) {
+function DashboardContent({
+  data,
+  activeSubsection,
+}: {
+  data: DashboardPageData
+  activeSubsection: string | null
+}) {
+  const showMetrics = !activeSubsection || activeSubsection === "metrics"
+  const showResources = activeSubsection === "resources"
+  const showTopApps = activeSubsection === "top-apps"
+  const showActivity = activeSubsection === "activity"
+
   return (
     <div className="flex flex-col gap-4">
-      <div id="metrics">
-        <StatGrid
-          className="grid gap-4 md:grid-cols-2 xl:grid-cols-4"
-          items={data.metrics.map((metric) => ({
-            label: metric.label,
-            value: metric.value,
-            hint: metric.hint,
-          }))}
-        />
-      </div>
+      {showMetrics ? (
+        <div id="metrics">
+          <StatGrid
+            className="grid gap-4 md:grid-cols-2 xl:grid-cols-4"
+            items={data.metrics.map((metric) => ({
+              label: metric.label,
+              value: metric.value,
+              hint: metric.hint,
+            }))}
+          />
+        </div>
+      ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
+      {showResources ? (
         <Card id="resources" className="rounded-none border-border bg-card">
           <CardHeader className="border-b border-border">
             <CardTitle>Cluster resource rollup</CardTitle>
@@ -70,7 +91,9 @@ function DashboardContent({ data }: { data: DashboardPageData }) {
             )}
           </CardContent>
         </Card>
+      ) : null}
 
+      {showTopApps ? (
         <Card
           id="top-apps"
           className="overflow-hidden rounded-none border-border bg-card"
@@ -126,39 +149,41 @@ function DashboardContent({ data }: { data: DashboardPageData }) {
             />
           </CardContent>
         </Card>
-      </div>
+      ) : null}
 
-      <div>
-        <Card
-          id="activity"
-          className="overflow-hidden rounded-none border-border bg-card"
-        >
-          <CardHeader className="border-b border-border">
-            <CardTitle>Activity stream</CardTitle>
-          </CardHeader>
-          <CardContent className="p-0">
-            <DataTable
-              columns={[
-                {
-                  key: "summary",
-                  header: "Event",
-                  cell: (row) => row.summary,
-                },
-                {
-                  key: "age",
-                  header: "When",
-                  cell: (row) => row.age,
-                  className: "text-muted-foreground",
-                },
-              ]}
-              rows={data.activity}
-              rowKey={(row) => String(row.id)}
-              emptyTitle="No control-plane events yet"
-              emptyDescription="Host enrollment, deployments, and telemetry will show up here."
-            />
-          </CardContent>
-        </Card>
-      </div>
+      {showActivity ? (
+        <div>
+          <Card
+            id="activity"
+            className="overflow-hidden rounded-none border-border bg-card"
+          >
+            <CardHeader className="border-b border-border">
+              <CardTitle>Activity stream</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <DataTable
+                columns={[
+                  {
+                    key: "summary",
+                    header: "Event",
+                    cell: (row) => row.summary,
+                  },
+                  {
+                    key: "age",
+                    header: "When",
+                    cell: (row) => row.age,
+                    className: "text-muted-foreground",
+                  },
+                ]}
+                rows={data.activity}
+                rowKey={(row) => String(row.id)}
+                emptyTitle="No control-plane events yet"
+                emptyDescription="Host enrollment, deployments, and telemetry will show up here."
+              />
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
     </div>
   )
 }

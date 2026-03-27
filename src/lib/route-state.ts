@@ -1,18 +1,19 @@
-import { useLocation, useNavigate } from "react-router-dom"
+import { useMatches, useNavigate } from "react-router-dom"
 
-import { subsectionFromPathname, type AppSection } from "@/lib/sections"
+import type { AppSection } from "@/lib/sections"
 
-export function useSectionRouteState(section: AppSection) {
-  const location = useLocation()
+interface RouteHandle {
+  subsection?: string
+}
+
+export function useSectionRouteState(_section: AppSection) {
+  const matches = useMatches()
   const navigate = useNavigate()
+  const handle = matches.at(-1)?.handle as RouteHandle | undefined
 
   return {
-    activeSubsection: subsectionFromPathname(section, location.pathname),
-    navigateSubsection: (
-      href: string,
-      options?: {
-        replace?: boolean
-      }
-    ) => navigate(href, { replace: options?.replace }),
+    activeSubsection: handle?.subsection ?? null,
+    navigateSubsection: (href: string, options?: { replace?: boolean }) =>
+      navigate(href, { replace: options?.replace }),
   }
 }

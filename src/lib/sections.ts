@@ -98,14 +98,6 @@ export const sections: SectionMeta[] = [
     ],
   },
   {
-    id: "catalog",
-    href: "/catalog",
-    group: "Workloads",
-    eyebrow: "Catalog",
-    title: "Catalog",
-    subsections: [],
-  },
-  {
     id: "stacks",
     href: "/stacks",
     group: "Workloads",
@@ -116,6 +108,14 @@ export const sections: SectionMeta[] = [
       { id: "add", label: "Add", href: "/stacks/add" },
       { id: "history", label: "History", href: "/stacks/history" },
     ],
+  },
+  {
+    id: "catalog",
+    href: "/catalog",
+    group: "Workloads",
+    eyebrow: "Catalog",
+    title: "Catalog",
+    subsections: [],
   },
   {
     id: "images",
@@ -208,11 +208,14 @@ export function subsectionFromPathname(
 ): string | null {
   const normalized = pathname.replace(/\/+$/, "") || "/"
   const current = sectionById[section]
-  const match = current.subsections.find(
-    (subsection) =>
-      subsection.href === normalized ||
-      (subsection.href !== "/" && normalized.startsWith(`${subsection.href}/`))
-  )
+  const match = current.subsections
+    .filter(
+      (subsection) =>
+        subsection.href === normalized ||
+        (subsection.href !== "/" &&
+          normalized.startsWith(`${subsection.href}/`))
+    )
+    .sort((a, b) => b.href.length - a.href.length)[0]
 
   return (
     match?.id ??
