@@ -1,0 +1,25 @@
+services:
+  farm:
+    image: farm:latest
+    build: .
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      ENVIRONMENT: production
+      PORT: 3000
+      BINARY_FARM_DB_PATH: /opt/binary-farm/data/binary-farm.sqlite
+    volumes:
+      - ./:/opt/binary-farm
+      - binary-farm-data:/opt/binary-farm/data
+    labels:
+      binary-farm.system: "true"
+      binary-farm.plane: "management"
+      binary-farm.component: "control-plane"
+      binary-farm.guardrails.hide-from-cluster: "true"
+
+volumes:
+  binary-farm-data:
+    labels:
+      binary-farm.system: "true"
+      binary-farm.plane: "management"
+      binary-farm.component: "control-plane-data"
