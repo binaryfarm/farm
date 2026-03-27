@@ -1,19 +1,19 @@
 ---
-name: PostgreSQL
+name: Postgres
 description: Production-grade relational database
 image: postgres
-version: "16"
+version: "18"
 stack: postgres
 tags: [database, sql]
 ---
 services:
   postgres:
-    image: postgres:16
+    image: postgres:18
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/18/data
     ports:
       - "5432:5432"
 volumes:

@@ -11,13 +11,14 @@ type CatalogMetadata = {
   image: string | null
   version: string | null
   stack: string | boolean | null
-  tags: string[]
+  tags: string[],
+  file: string | null
 }
 
 const catalogDir = join(import.meta.dir, "..", "..", "catalog")
 const safeCatalogName = /^[A-Za-z0-9_-]+$/
 
-function parseCatalogMetadata(text: string): CatalogMetadata {
+function parseCatalogMetadata(text: string, filename: string): CatalogMetadata {
   const parsed = Bun.YAML.parse(text) as unknown
   const document = Array.isArray(parsed) ? parsed[0] : parsed
   const record =
@@ -50,10 +51,11 @@ function parseCatalogMetadata(text: string): CatalogMetadata {
           : null,
     tags: Array.isArray(record.tags)
       ? record.tags
-          .filter((tag): tag is string => typeof tag === "string")
-          .map((tag) => tag.trim())
-          .filter(Boolean)
+        .filter((tag): tag is string => typeof tag === "string")
+        .map((tag) => tag.trim())
+        .filter(Boolean)
       : [],
+    file: filename,
   }
 }
 
@@ -81,7 +83,7 @@ async function listCatalogMetadata() {
     files.map(async ({ name }) => {
       const file = Bun.file(join(catalogDir, name))
       const text = await file.text()
-      return parseCatalogMetadata(text)
+      return parseCatalogMetadata(text, name)
     })
   )
 
@@ -111,7 +113,7 @@ export function registerCatalogRoutes(app: RouteMap, _ctx: AppContext) {
         return json({ ok: false, error: "Invalid catalog name" }, { status: 400 })
       }
 
-      const file = Bun.file(join(catalogDir, `${name}.yaml`))
+      const file = Bun.file(join(catalogDir, `${name}`))
       if (!(await file.exists())) {
         return json({ ok: false, error: "Catalog entry not found" }, { status: 404 })
       }

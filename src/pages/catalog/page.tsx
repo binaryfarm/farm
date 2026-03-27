@@ -46,9 +46,9 @@ export function CatalogPage() {
 
       const stackId =
         created.stack &&
-        typeof created.stack === "object" &&
-        "id" in created.stack &&
-        typeof created.stack.id === "string"
+          typeof created.stack === "object" &&
+          "id" in created.stack &&
+          typeof created.stack.id === "string"
           ? created.stack.id
           : null
 
@@ -87,6 +87,7 @@ export function CatalogPage() {
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {entries.map((entry) => {
             const entryName = entry.name ?? "unnamed"
+            const entryFile = entry.file ?? ""
             const deployKey = entryName
             const deploy = deployState[deployKey] ?? {
               status: "idle",
@@ -149,7 +150,7 @@ export function CatalogPage() {
                 <CardFooter className="border-t border-border">
                   <Button
                     className="rounded-none"
-                    onClick={() => void handleDeploy(entryName, stackName)}
+                    onClick={() => void handleDeploy(entryFile, stackName)}
                     disabled={deploy.status === "deploying"}
                   >
                     {deploy.status === "deploying" ? "Deploying..." : "Deploy"}

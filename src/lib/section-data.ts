@@ -268,7 +268,8 @@ export type CatalogEntry = {
   image: string | null
   version: string | null
   stack: string | boolean | null
-  tags: string[]
+  tags: string[],
+  file: string | null
 }
 
 export type CatalogPageData = {
@@ -1533,8 +1534,8 @@ export async function loadAgentsPageData(
           )
           const host =
             endpointMatch?.groups?.host === "0.0.0.0" ||
-            endpointMatch?.groups?.host === "[::]" ||
-            endpointMatch?.groups?.host === "::"
+              endpointMatch?.groups?.host === "[::]" ||
+              endpointMatch?.groups?.host === "::"
               ? "localhost"
               : endpointMatch?.groups?.host ?? null
           const port = endpointMatch?.groups?.port ?? null
@@ -1652,23 +1653,23 @@ export async function loadAppsPageData(
         ports:
           app.ports.length > 0
             ? app.ports
-                .map(
-                  (port) =>
-                    `${port.host ? `${port.host}:` : ""}${port.container}${port.protocol ? `/${port.protocol}` : ""}`
-                )
-                .join(", ")
+              .map(
+                (port) =>
+                  `${port.host ? `${port.host}:` : ""}${port.container}${port.protocol ? `/${port.protocol}` : ""}`
+              )
+              .join(", ")
             : "none",
         volumes:
           app.volumes.length > 0
             ? app.volumes
-                .map((volume) => `${volume.source}:${volume.target}`)
-                .join(", ")
+              .map((volume) => `${volume.source}:${volume.target}`)
+              .join(", ")
             : "none",
         runtimeStatus:
           runtimeMatches.length > 0
             ? runtimeMatches
-                .map((match) => `${match.name}: ${match.state}`)
-                .join(" | ")
+              .map((match) => `${match.name}: ${match.state}`)
+              .join(" | ")
             : "not observed",
         deploymentState: app.lastDeployError
           ? "failed"
@@ -1815,7 +1816,7 @@ export async function loadImagesPageData(
   const rows = Array.from(images.values())
     .filter((image) => !managementImageRefs.has(image.reference.toLowerCase()))
     .sort((a, b) =>
-    a.reference.localeCompare(b.reference)
+      a.reference.localeCompare(b.reference)
     )
 
   return {
@@ -1968,9 +1969,9 @@ export async function loadVolumesPageData(
         mountHint:
           mounts.length > 0
             ? mounts
-                .slice(0, 3)
-                .map((container) => container.name)
-                .join(", ")
+              .slice(0, 3)
+              .map((container) => container.name)
+              .join(", ")
             : "unused",
         created: readString(record, ["CreatedAt", "CreatedSince"]) || "n/a",
         kind: inferVolumeKind(record),
@@ -2125,11 +2126,11 @@ export async function loadStacksPageData(
         composePreview: stack.composeYaml.split("\n").slice(0, 8).join("\n"),
         history: Array.isArray(stack.history)
           ? stack.history.map((entry) => ({
-              id: entry.id,
-              stackId: entry.stackId,
-              reason: entry.reason,
-              createdAt: entry.createdAt,
-            }))
+            id: entry.id,
+            stackId: entry.stackId,
+            reason: entry.reason,
+            createdAt: entry.createdAt,
+          }))
           : [],
       }
     })
