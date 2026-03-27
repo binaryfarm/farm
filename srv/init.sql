@@ -95,6 +95,55 @@ CREATE TABLE IF NOT EXISTS control_plane_state (
   updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS registry_repositories (
+  name TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS registry_blobs (
+  digest TEXT PRIMARY KEY,
+  media_type TEXT,
+  size INTEGER NOT NULL,
+  storage_key TEXT NOT NULL,
+  pull_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS registry_manifests (
+  repository TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  media_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  storage_key TEXT NOT NULL,
+  config_digest TEXT,
+  pushed_by TEXT,
+  source TEXT NOT NULL DEFAULT 'local',
+  pull_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (repository, digest)
+);
+
+CREATE TABLE IF NOT EXISTS registry_manifest_blobs (
+  repository TEXT NOT NULL,
+  manifest_digest TEXT NOT NULL,
+  blob_digest TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (repository, manifest_digest, blob_digest, kind)
+);
+
+CREATE TABLE IF NOT EXISTS registry_tags (
+  repository TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  manifest_digest TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (repository, tag)
+);
+
 CREATE TABLE IF NOT EXISTS operator_users (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
@@ -134,3 +183,6 @@ CREATE INDEX IF NOT EXISTS idx_managed_models_host_id ON managed_models (host_id
 CREATE INDEX IF NOT EXISTS idx_managed_models_app_id ON managed_models (app_id);
 CREATE INDEX IF NOT EXISTS idx_managed_models_stack_id ON managed_models (stack_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_users_email_unique ON operator_users (email);
+CREATE INDEX IF NOT EXISTS idx_registry_manifests_repository_updated_at ON registry_manifests (repository, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_registry_manifest_blobs_blob_digest ON registry_manifest_blobs (blob_digest);
+CREATE INDEX IF NOT EXISTS idx_registry_tags_repository_updated_at ON registry_tags (repository, updated_at DESC);

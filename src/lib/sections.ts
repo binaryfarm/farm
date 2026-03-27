@@ -93,6 +93,7 @@ export const sections: SectionMeta[] = [
       { id: "registry", label: "List", href: "/apps" },
       { id: "add", label: "Add", href: "/apps/add" },
       { id: "logs", label: "Logs", href: "/apps/logs" },
+      { id: "images", label: "Registry", href: "/apps/registry" },
     ],
   },
   {

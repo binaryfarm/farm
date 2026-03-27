@@ -14,6 +14,7 @@ import { AppLayout } from "@/layouts/app-layout"
 import { AgentsPage } from "@/pages/agents/page"
 import { AppsPage } from "@/pages/apps/page"
 import { AppLogsPage } from "@/pages/apps/logs"
+import { AppRegistryPage } from "@/pages/apps/registry"
 import { CatalogPage } from "@/pages/catalog/page"
 import { HostsPage } from "@/pages/hosts/page"
 import { ImagesPage } from "@/pages/images/page"
@@ -107,6 +108,10 @@ export const router = createBrowserRouter([
       {
         path: "apps/logs/:appId",
         element: <AppLogsPage />,
+      },
+      {
+        path: "apps/registry",
+        element: <AppRegistryPage />,
       },
       {
         path: "catalog",

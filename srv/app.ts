@@ -34,6 +34,7 @@ import type {
 } from "./routes/types"
 import { registerVolumesRoutes } from "./routes/volumes"
 import { registerSystemRoutes } from "./routes/system"
+import { handleRegistryRequest, registerRegistryRoutes } from "./registry/registry"
 
 const port = Number(process.env.PORT || 3000)
 const localHostId = process.env.BINARY_FARM_LOCAL_HOST_ID || "local"
@@ -289,12 +290,20 @@ registerNetworksRoutes(routes, ctx)
 registerSettingsRoutes(routes, ctx)
 registerOperatorsRoutes(routes, ctx)
 registerSystemRoutes(routes, ctx)
+registerRegistryRoutes(routes, ctx)
 server = Bun.serve<SocketData>({
   port,
   development: true, // TODO: Needs to be set by env
   routes,
   async fetch(request, server) {
     const url = new URL(request.url)
+
+    if (url.pathname === "/v2" || url.pathname.startsWith("/v2/")) {
+      const response = await handleRegistryRequest(request)
+      if (response) {
+        return response
+      }
+    }
 
     if (url.pathname === "/ws/runners") {
       return handleRunnerUpgrade(request, server, hostRuntime, pendingCommands)

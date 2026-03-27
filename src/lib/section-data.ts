@@ -290,6 +290,43 @@ export type AppsPageData = {
   generatedAt: number
 }
 
+export type RegistryImageRow = {
+  id: string
+  repository: string
+  tag: string
+  digest: string
+  mediaType: string
+  size: number
+  pushedAt: number
+  pushedBy: string | null
+  source: string
+  pullCount: number
+}
+
+export type RegistryImageDetails = {
+  repository: string
+  reference: string
+  digest: string
+  mediaType: string
+  size: number
+  storageKey: string
+  configDigest: string | null
+  pushedBy: string | null
+  source: string
+  pullCount: number
+  createdAt: number
+  updatedAt: number
+  tags: string[]
+  domain: string
+}
+
+export type RegistryPageData = {
+  images: RegistryImageRow[]
+  page: number
+  pageSize: number
+  total: number
+}
+
 export type ImageRow = {
   id: string
   reference: string
@@ -1233,6 +1270,43 @@ export async function fetchManagedAppLogs(
     logs: string
     container: unknown
   }>(path, signal)
+}
+
+export async function loadRegistryPageData(
+  signal: AbortSignal,
+  page = 1,
+  pageSize = 20
+): Promise<RegistryPageData> {
+  return await fetchJson<RegistryPageData>(
+    `/api/registry/images?page=${page}&pageSize=${pageSize}`,
+    signal
+  )
+}
+
+export async function fetchRegistryImageDetails(
+  repository: string,
+  reference: string,
+  signal?: AbortSignal
+) {
+  const params = new URLSearchParams({
+    repository,
+    reference,
+  })
+  return await fetchJson<{ image: RegistryImageDetails }>(
+    `/api/registry/image?${params}`,
+    signal
+  )
+}
+
+export async function deleteRegistryImage(
+  repository: string,
+  reference: string
+) {
+  const params = new URLSearchParams({
+    repository,
+    reference,
+  })
+  return await deleteJson<{ ok?: boolean }>(`/api/registry/image?${params}`)
 }
 
 export async function deployManagedStackRecord(id: string) {
