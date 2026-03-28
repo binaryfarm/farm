@@ -33,8 +33,8 @@ export function AppLayout() {
       <SidebarProvider
         style={
           {
-            "--sidebar-width": "18rem",
-            "--sidebar-width-icon": "3.25rem",
+            "--sidebar-width": "15rem",
+            "--sidebar-width-icon": "3.0rem",
           } as CSSProperties
         }
       >
@@ -49,7 +49,6 @@ export function AppLayout() {
           <Outlet />
         </SidebarInset>
       </SidebarProvider>
-
     </>
   )
 }

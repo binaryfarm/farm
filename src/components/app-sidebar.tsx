@@ -14,6 +14,8 @@ import {
   RiRouterLine,
   RiServerLine,
   RiSettings3Line,
+  RiArrowDropDownLine,
+  RiArrowDropRightLine,
 } from "@remixicon/react"
 import { NavLink, useLocation } from "react-router-dom"
 
@@ -110,6 +112,7 @@ export function AppSidebar({
                           <NavLink to={item.href} end={false}>
                             <Icon className="size-4" />
                             <span>{item.eyebrow}</span>
+                            {isActive ? <RiArrowDropDownLine className="ml-auto" /> : <RiArrowDropRightLine className="ml-auto" />}
                           </NavLink>
                         </SidebarMenuButton>
                         {isActive && item.subsections.length > 0 ? (
