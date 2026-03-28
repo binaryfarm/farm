@@ -194,7 +194,7 @@ export function AppLogsPage() {
 
       {resource.data ? (
         app ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex min-h-0 flex-1 flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border border-border bg-background p-4">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -304,7 +304,7 @@ function FilteredLogView({
     : lines
 
   return (
-    <pre className="h-[60vh] overflow-auto rounded-none border border-border bg-background p-4 text-xs text-foreground scrollbar-transparent">
+    <pre className="min-h-0 flex-1 overflow-auto rounded-none border border-border bg-background p-4 text-xs text-foreground scrollbar-transparent">
       {loading && !logs ? (
         <span className="text-muted-foreground">Loading logs...</span>
       ) : filtered.length === 0 || (filtered.length === 1 && !filtered[0]) ? (

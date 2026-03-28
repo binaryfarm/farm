@@ -1,10 +1,10 @@
 import { RiAddLine, RiRefreshLine } from "@remixicon/react"
 import { useEffect, useMemo, useState } from "react"
 
+import { StackDataTable } from "@/components/stack-data-row"
 import { PageShell } from "@/components/page-shell"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -35,14 +35,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import {
   createManagedStackRecord,
@@ -364,7 +356,6 @@ export function StacksPage() {
           onStatusFilterChange={setStackStatusFilter}
           onHostFilterChange={setStackHostFilter}
           onCreateClick={() => navigateSubsection("/stacks/add")}
-          onClearSelection={() => setSelectedStackId(null)}
         />
       ) : null}
       {data && activeSubsection === "history" ? (
@@ -760,7 +751,7 @@ function StacksContent({
   onStatusFilterChange,
   onHostFilterChange,
   onCreateClick,
-  onClearSelection,
+
 }: {
   data: StacksPageData
   visibleStacks: StacksPageData["stacks"]
@@ -775,7 +766,7 @@ function StacksContent({
   onStatusFilterChange: (value: "all" | "running" | "stopped") => void
   onHostFilterChange: (value: string) => void
   onCreateClick: () => void
-  onClearSelection: () => void
+
 }) {
   const selectedStack =
     data.stacks.find((stack) => stack.id === selectedStackId) ?? null
@@ -785,13 +776,14 @@ function StacksContent({
       <div
         id="registry"
         className="overflow-hidden rounded-none border border-border bg-background"
+        onClick={() => onOpen(null)}
       >
         <div className="border-b border-border px-6 py-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="text-lg font-semibold text-foreground">
               Stack registry
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
               <div className="w-[14rem]">
                 <Input
                   value={stackQuery}
@@ -835,135 +827,26 @@ function StacksContent({
           </div>
         </div>
         <div className="p-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <div className="text-xs text-muted-foreground">
+          <div className="flex items-center border-b border-border px-4 py-3">
+            <div className="flex-1 text-xs text-muted-foreground">
               Showing {visibleStacks.length} of {data.stacks.length} stacks
               {selectedStack ? ` • focused on ${selectedStack.name}` : ""}
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-none"
-                onClick={onClearSelection}
-                disabled={!selectedStackId}
-              >
-                Clear focus
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-none"
-                onClick={onCreateClick}
-              >
-                <RiAddLine className="size-4" />
-                New stack
-              </Button>
-            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-none"
+              onClick={(e) => { e.stopPropagation(); onCreateClick() }}
+            >
+              <RiAddLine className="size-4" />
+              New stack
+            </Button>
           </div>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-12" />
-                <TableHead>Stack</TableHead>
-                <TableHead>Host</TableHead>
-                <TableHead>Desired</TableHead>
-                <TableHead>Runtime</TableHead>
-                <TableHead>Services</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead className="w-40">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleStacks.length ? (
-                visibleStacks.map((stack) => (
-                  <TableRow
-                    key={stack.id}
-                    className={
-                      selectedStackId === stack.id ? "bg-accent/40" : undefined
-                    }
-                  >
-                    <TableCell>
-                      <Checkbox
-                        checked={selectedStackId === stack.id}
-                        onCheckedChange={(checked) => {
-                          onOpen(checked === true ? stack.id : null)
-                        }}
-                        aria-label={`Focus ${stack.name}`}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <button
-                        type="button"
-                        onClick={() => onOpen(stack.id)}
-                        className="flex w-full flex-col gap-1 text-left"
-                      >
-                        <div className="font-medium text-foreground">
-                          {stack.name}
-                        </div>
-                        <pre className="max-w-72 truncate text-[11px] text-muted-foreground">
-                          <code>{stack.composePreview}</code>
-                        </pre>
-                      </button>
-                    </TableCell>
-                    <TableCell>{stack.hostName || "unassigned"}</TableCell>
-                    <TableCell className="capitalize">
-                      {stack.desiredStatus}
-                    </TableCell>
-                    <TableCell>
-                      <div className="space-y-1">
-                        <div className="text-sm text-foreground">
-                          {stack.deploymentState}
-                        </div>
-                        <div className="text-[11px] text-muted-foreground">
-                          {stack.runtimeStatus}
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>{stack.serviceCount}</TableCell>
-                    <TableCell>{stack.updatedText}</TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="rounded-none"
-                          onClick={() => onOpen(stack.id)}
-                        >
-                          Open
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="rounded-none"
-                          onClick={() => onDeploy(stack.id)}
-                        >
-                          Deploy
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="rounded-none"
-                          onClick={() => onDelete(stack.id)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell
-                    colSpan={8}
-                    className="py-10 text-center text-sm text-muted-foreground"
-                  >
-                    No stacks match the current filters.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+          <StackDataTable
+            stacks={visibleStacks}
+            focusedId={selectedStackId}
+            callbacks={{ onOpen, onDeploy, onDelete }}
+          />
         </div>
       </div>
     </div>

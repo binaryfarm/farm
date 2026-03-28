@@ -31,14 +31,6 @@ import {
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import {
   deployManagedAppRecord,
   loadAgentsPageData,
   runHostCommand,
@@ -585,203 +577,153 @@ function AgentsContent({
             </div>
           </div>
           <div className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border">
+                  <th className="w-1 p-0" />
+                  <th className="w-10 py-2 pl-3 pr-2 text-left">
                     <Checkbox
                       checked={allVisibleSelected}
                       onCheckedChange={(checked) => toggleAll(Boolean(checked))}
                       aria-label="Select all visible agents"
                     />
-                  </TableHead>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Host</TableHead>
-                  <TableHead>Image</TableHead>
-                  <TableHead>Endpoint</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="min-w-72">Model</TableHead>
-                  <TableHead className="w-56">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+                  </th>
+                  <th className="py-2 pr-2 text-left text-xs font-medium text-muted-foreground">Agent</th>
+                  <th className="py-2 pr-2 text-left text-xs font-medium text-muted-foreground">Endpoint</th>
+                  <th className="min-w-72 py-2 pr-2 text-left text-xs font-medium text-muted-foreground">Model</th>
+                  <th className="w-44 py-2 pr-3 text-right text-xs font-medium text-muted-foreground">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
                 {filteredAgents.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={8}
-                      className="py-10 text-center text-sm text-muted-foreground"
-                    >
+                  <tr>
+                    <td colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
                       No llama.cpp containers found.
-                    </TableCell>
-                  </TableRow>
+                    </td>
+                  </tr>
                 ) : (
-                  filteredAgents.map((agent) => (
-                    <TableRow key={agent.id}>
-                      <TableCell className="align-top">
-                        <Checkbox
-                          checked={selectedIds.includes(agent.id)}
-                          onCheckedChange={(checked) =>
-                            toggleRow(agent.id, Boolean(checked))
-                          }
-                          aria-label={`Select ${agent.name}`}
-                        />
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <div className="flex flex-col gap-1">
-                          <span className="font-medium">{agent.name}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {agent.modelHint}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <div className="flex flex-col gap-1">
-                          <span>{agent.hostName}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {agent.hostId}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="align-top font-mono text-xs">
-                        {agent.image}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <EndpointCell endpoint={agent.endpoint} />
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <AgentStatusBadge status={agent.status} />
-                      </TableCell>
-                      <TableCell className="align-top">
-                        {agent.managedAppId ? (
-                          <div className="flex flex-col gap-2">
-                            <Select
-                              value={
-                                pendingModels[agent.id] ||
-                                agent.selectedModel ||
-                                undefined
-                              }
-                              onValueChange={(value) =>
-                                setPendingModels((current) => ({
-                                  ...current,
-                                  [agent.id]: value,
-                                }))
-                              }
-                            >
-                              <SelectTrigger className="w-full rounded-none">
-                                <SelectValue placeholder="Select model" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {modelOptions.map((model) => (
-                                  <SelectItem
-                                    key={model.value}
-                                    value={model.value}
-                                  >
-                                    {model.value}
-                                    {model.provider
-                                      ? ` (${model.provider})`
-                                      : ""}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                              <span>
-                                Managed by{" "}
-                                {agent.managedAppName || agent.managedAppId}
-                              </span>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="rounded-none"
-                                onClick={() =>
-                                  void applyModelSelection(
-                                    pendingModels[agent.id] ||
-                                      agent.selectedModel ||
-                                      "",
-                                    [agent]
-                                  )
-                                }
-                                disabled={
-                                  busyAction !== null ||
-                                  !(
-                                    pendingModels[agent.id] ||
-                                    agent.selectedModel
-                                  )
+                  filteredAgents.map((agent) => {
+                    const isRunning = agent.status === "running"
+                    const isSelected = selectedIds.includes(agent.id)
+                    return (
+                      <tr
+                        key={agent.id}
+                        className={`border-b border-border transition-colors hover:bg-muted/30 ${isSelected ? "bg-accent/40" : ""}`}
+                      >
+                        <td className="w-1 p-0">
+                          <div
+                            className="h-full min-h-[2.75rem] w-1 transition-colors"
+                            style={{ backgroundColor: isRunning ? "#10b981" : "transparent" }}
+                          />
+                        </td>
+                        <td className="py-2 pl-3 pr-2" onClick={(e) => { e.stopPropagation(); toggleRow(agent.id, !isSelected) }}>
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={(checked) => toggleRow(agent.id, Boolean(checked))}
+                            aria-label={`Select ${agent.name}`}
+                          />
+                        </td>
+                        <td className="py-2 pr-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-medium text-foreground">{agent.name}</span>
+                            <AgentStatusBadge status={agent.status} />
+                            <span className="text-xs text-muted-foreground">{agent.hostName}</span>
+                          </div>
+                          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground truncate max-w-xs">{agent.image}</div>
+                          {agent.modelHint ? (
+                            <div className="text-[11px] text-muted-foreground/60">{agent.modelHint}</div>
+                          ) : null}
+                        </td>
+                        <td className="py-2 pr-2">
+                          <EndpointCell endpoint={agent.endpoint} />
+                        </td>
+                        <td className="py-2 pr-2">
+                          {agent.managedAppId ? (
+                            <div className="flex flex-col gap-2">
+                              <Select
+                                value={pendingModels[agent.id] || agent.selectedModel || undefined}
+                                onValueChange={(value) =>
+                                  setPendingModels((current) => ({ ...current, [agent.id]: value }))
                                 }
                               >
-                                Apply
-                              </Button>
+                                <SelectTrigger className="w-full rounded-none">
+                                  <SelectValue placeholder="Select model" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {modelOptions.map((model) => (
+                                    <SelectItem key={model.value} value={model.value}>
+                                      {model.value}{model.provider ? ` (${model.provider})` : ""}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                <span>by {agent.managedAppName || agent.managedAppId}</span>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="rounded-none"
+                                  onClick={() => void applyModelSelection(pendingModels[agent.id] || agent.selectedModel || "", [agent])}
+                                  disabled={busyAction !== null || !(pendingModels[agent.id] || agent.selectedModel)}
+                                >
+                                  Apply
+                                </Button>
+                              </div>
                             </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">unmanaged</span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 text-right">
+                          <div className="flex items-center justify-end gap-0.5">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
+                              disabled={busyAction !== null || isRunning}
+                              title="Start"
+                              onClick={() => void performAgentAction("start", [agent])}
+                            >
+                              <RiPlayLine className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
+                              disabled={busyAction !== null || !isRunning}
+                              title="Stop"
+                              onClick={() => void performAgentAction("stop", [agent])}
+                            >
+                              <RiStopLine className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
+                              disabled={busyAction !== null}
+                              title="Restart"
+                              onClick={() => void performAgentAction("restart", [agent])}
+                            >
+                              <RiRestartLine className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 rounded-none text-destructive hover:text-destructive disabled:opacity-30"
+                              disabled={busyAction !== null}
+                              title="Destroy"
+                              onClick={() => setDestroyTargetIds([agent.id])}
+                            >
+                              <RiDeleteBinLine className="size-3.5" />
+                            </Button>
                           </div>
-                        ) : (
-                          <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-                            <span>Unmanaged runtime container</span>
-                            <span>
-                              Adopt into a managed app to control model
-                              selection.
-                            </span>
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="rounded-none"
-                            onClick={() =>
-                              void performAgentAction("start", [agent])
-                            }
-                            disabled={
-                              busyAction !== null || agent.status === "running"
-                            }
-                          >
-                            <RiPlayLine className="size-3.5" />
-                            Start
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="rounded-none"
-                            onClick={() =>
-                              void performAgentAction("restart", [agent])
-                            }
-                            disabled={busyAction !== null}
-                          >
-                            <RiRestartLine className="size-3.5" />
-                            Restart
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="rounded-none"
-                            onClick={() =>
-                              void performAgentAction("stop", [agent])
-                            }
-                            disabled={
-                              busyAction !== null || agent.status !== "running"
-                            }
-                          >
-                            <RiStopLine className="size-3.5" />
-                            Stop
-                          </Button>
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            className="rounded-none"
-                            onClick={() => setDestroyTargetIds([agent.id])}
-                            disabled={busyAction !== null}
-                          >
-                            <RiDeleteBinLine className="size-3.5" />
-                            Destroy
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                        </td>
+                      </tr>
+                    )
+                  })
                 )}
-              </TableBody>
-            </Table>
+              </tbody>
+            </table>
           </div>
         </div>
       ) : null}
@@ -795,45 +737,40 @@ function AgentsContent({
             Models
           </div>
           <div className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Provider</TableHead>
-                  <TableHead>Endpoint</TableHead>
-                  <TableHead>Host</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+            <table className="w-full text-sm">
+              <tbody>
                 {data.models.models.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={4}
-                      className="py-10 text-center text-sm text-muted-foreground"
-                    >
-                      No models.
-                    </TableCell>
-                  </TableRow>
+                  <tr>
+                    <td colSpan={3} className="py-10 text-center text-sm text-muted-foreground">
+                      No models discovered.
+                    </td>
+                  </tr>
                 ) : (
                   data.models.models.map((model) => (
-                    <TableRow key={model.id}>
-                      <TableCell className="align-top font-medium">
-                        {model.name}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        {model.provider || "n/a"}
-                      </TableCell>
-                      <TableCell className="align-top">
+                    <tr key={model.id} className="border-b border-border transition-colors hover:bg-muted/30">
+                      <td className="w-1 p-0">
+                        <div
+                          className="h-full min-h-[2.75rem] w-1"
+                          style={{ backgroundColor: "oklch(0.73 0.14 205)" }}
+                        />
+                      </td>
+                      <td className="py-2 pl-3 pr-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-medium text-foreground">{model.name}</span>
+                          {model.provider ? (
+                            <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs">{model.provider}</Badge>
+                          ) : null}
+                          <span className="text-xs text-muted-foreground">{model.host?.name || model.hostId || "unassigned"}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 pr-4">
                         <EndpointCell endpoint={model.endpoint} />
-                      </TableCell>
-                      <TableCell className="align-top">
-                        {model.host?.name || model.hostId || "unassigned"}
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   ))
                 )}
-              </TableBody>
-            </Table>
+              </tbody>
+            </table>
           </div>
         </div>
       ) : null}

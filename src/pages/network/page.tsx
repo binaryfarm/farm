@@ -7,14 +7,6 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import {
   loadNetworkPageData,
   type NetworkPageData,
   useSectionData,
@@ -130,70 +122,51 @@ function NetworkContent({
               </div>
             </div>
             <div className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Host</TableHead>
-                    <TableHead>Driver</TableHead>
-                    <TableHead>Scope</TableHead>
-                    <TableHead>Containers</TableHead>
-                    <TableHead>State</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.networks.map((network) => {
+              <table className="w-full text-sm">
+                <tbody>
+                  {data.networks.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="py-10 text-center text-sm text-muted-foreground">
+                        No networks in the inventory.
+                      </td>
+                    </tr>
+                  ) : data.networks.map((network) => {
                     const isCustom = network.notes === "custom network"
                     const isAttached = network.containers > 0
 
                     return (
-                      <TableRow key={network.id}>
-                        <TableCell>
-                          <div className="space-y-1">
-                            <div className="font-medium text-foreground">
-                              {network.name}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground">
-                              {network.id}
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell>{network.host}</TableCell>
-                        <TableCell>{network.driver}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="rounded-none">
-                            {network.scope}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={isAttached ? "default" : "outline"}
-                            className="rounded-none"
-                          >
-                            {network.containers}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-2">
-                            <Badge
-                              variant={isCustom ? "secondary" : "outline"}
-                              className="rounded-none"
-                            >
+                      <tr
+                        key={network.id}
+                        className="border-b border-border transition-colors hover:bg-muted/30"
+                      >
+                        <td className="w-1 p-0">
+                          <div
+                            className="h-full min-h-[2.75rem] w-1 transition-colors"
+                            style={{ backgroundColor: isAttached && isCustom ? "oklch(0.73 0.14 205)" : isAttached ? "#10b981" : "transparent" }}
+                          />
+                        </td>
+                        <td className="py-2 pl-3 pr-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-medium text-foreground">{network.name}</span>
+                            <Badge variant={isCustom ? "secondary" : "outline"} className="rounded-none px-1.5 py-0 text-xs">
                               {isCustom ? "custom" : "default"}
                             </Badge>
-                            <Badge
-                              variant={isAttached ? "default" : "outline"}
-                              className="rounded-none"
-                            >
+                            <Badge variant={isAttached ? "default" : "outline"} className="rounded-none px-1.5 py-0 text-xs">
                               {isAttached ? "attached" : "idle"}
                             </Badge>
+                            <span className="text-xs text-muted-foreground">{network.host}</span>
                           </div>
-                        </TableCell>
-                      </TableRow>
+                          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{network.id}</div>
+                        </td>
+                        <td className="py-2 pr-4 text-right text-[11px] text-muted-foreground">
+                          <div>{network.driver} · {network.scope}</div>
+                          <div className="text-muted-foreground/60">{network.containers} container{network.containers === 1 ? "" : "s"}</div>
+                        </td>
+                      </tr>
                     )
                   })}
-                </TableBody>
-              </Table>
+                </tbody>
+              </table>
             </div>
           </div>
         ) : null}

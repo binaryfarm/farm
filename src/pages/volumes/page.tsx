@@ -1,4 +1,4 @@
-import { RiRefreshLine } from "@remixicon/react"
+import { RiDeleteBinLine, RiMoreLine, RiRefreshLine } from "@remixicon/react"
 import { useEffect, useMemo, useState } from "react"
 
 import { PageShell } from "@/components/page-shell"
@@ -16,6 +16,13 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
   Field,
   FieldContent,
   FieldDescription,
@@ -28,14 +35,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import {
   loadVolumesPageData,
   removeManagedVolume,
@@ -302,89 +301,77 @@ function VolumesContent({
           </div>
         </div>
         <div className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Volume</TableHead>
-                <TableHead>Host</TableHead>
-                <TableHead>Kind</TableHead>
-                <TableHead>Driver</TableHead>
-                <TableHead>Scope</TableHead>
-                <TableHead>Mount usage</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead className="w-28">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.volumes.map((volume) => (
-                <TableRow key={volume.id}>
-                  <TableCell>
-                    <button
-                      type="button"
-                      onClick={() => onOpen(volume.id)}
-                      className="space-y-1 text-left"
-                    >
-                      <div className="font-medium text-foreground">
-                        {volume.name}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {volume.attachedNames.length
-                          ? volume.attachedNames.join(", ")
-                          : "unused by observed containers"}
-                      </div>
-                    </button>
-                  </TableCell>
-                  <TableCell>{volume.host}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={volume.kind === "nfs" ? "secondary" : "outline"}
-                      className="rounded-none uppercase"
-                    >
-                      {volume.kind}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>{volume.driver}</TableCell>
-                  <TableCell>{volume.scope}</TableCell>
-                  <TableCell>
-                    <div className="space-y-1">
+          <table className="w-full text-sm">
+            <tbody>
+              {data.volumes.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
+                    No volumes in the inventory.
+                  </td>
+                </tr>
+              ) : data.volumes.map((volume) => (
+                <tr
+                  key={volume.id}
+                  className="group cursor-pointer border-b border-border transition-colors hover:bg-muted/30"
+                  onClick={(e) => { e.stopPropagation(); onOpen(volume.id) }}
+                >
+                  <td className="w-1 p-0">
+                    <div
+                      className="h-full min-h-[2.75rem] w-1 transition-colors"
+                      style={{ backgroundColor: volume.attachedContainers > 0 ? "#10b981" : "transparent" }}
+                    />
+                  </td>
+                  <td className="py-2 pl-3 pr-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-medium text-foreground">{volume.name}</span>
                       <Badge
-                        variant={
-                          volume.attachedContainers > 0 ? "default" : "outline"
-                        }
-                        className="rounded-none"
+                        variant={volume.kind === "nfs" ? "secondary" : "outline"}
+                        className="rounded-none px-1.5 py-0 text-xs uppercase"
                       >
-                        {volume.attachedContainers}
+                        {volume.kind}
                       </Badge>
-                      <div className="text-[11px] text-muted-foreground">
-                        {volume.mountHint}
-                      </div>
+                      <span className="text-xs text-muted-foreground">{volume.host}</span>
                     </div>
-                  </TableCell>
-                  <TableCell>{volume.created}</TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-none"
-                        onClick={() => onOpen(volume.id)}
-                      >
-                        Open
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        className="rounded-none"
-                        onClick={() => onRemove(volume)}
-                      >
-                        Remove
-                      </Button>
+                    <div className="mt-0.5 text-[11px] text-muted-foreground">
+                      {volume.attachedNames.length
+                        ? volume.attachedNames.join(", ")
+                        : "unused by observed containers"}
                     </div>
-                  </TableCell>
-                </TableRow>
+                  </td>
+                  <td className="py-2 pr-4 text-[11px] text-muted-foreground">
+                    <div>{volume.driver} · {volume.scope}</div>
+                    <div className="text-muted-foreground/60">{volume.mountHint} · {volume.created}</div>
+                  </td>
+                  <td className="w-10 py-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7 rounded-none text-muted-foreground hover:text-foreground"
+                        >
+                          <RiMoreLine className="size-3.5" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-36 rounded-none">
+                        <DropdownMenuItem onClick={() => onOpen(volume.id)}>
+                          Details
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => onRemove(volume)}
+                        >
+                          <RiDeleteBinLine className="size-3.5" />
+                          Remove
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </td>
+                </tr>
               ))}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

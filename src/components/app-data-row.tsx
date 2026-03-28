@@ -145,7 +145,10 @@ export function AppDataRow({
   const hasRuntime = app.runtimeContainerIds.length > 0
 
   return (
-    <tr className="group border-b border-border transition-colors hover:bg-muted/30">
+    <tr
+      className="group cursor-pointer border-b border-border transition-colors hover:bg-muted/30"
+      onClick={(e) => { e.stopPropagation(); callbacks.onOpen(app.id) }}
+    >
       {/* Swatch */}
       <td className="w-1 p-0">
         <div
@@ -199,7 +202,7 @@ export function AppDataRow({
       </td>
 
       {/* Media controls + ellipsis */}
-      <td className="w-44 py-2 pr-3 text-right">
+      <td className="w-44 py-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-end gap-0.5">
           <Button
             variant="ghost"

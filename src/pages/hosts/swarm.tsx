@@ -22,14 +22,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { resolveOperatorSession } from "@/lib/farm-api"
 import {
   deleteSwarm,
@@ -219,27 +211,14 @@ function SwarmContent({
           Swarm membership
         </div>
         <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Manager host</TableHead>
-                <TableHead>Swarm ID</TableHead>
-                <TableHead>Worker token</TableHead>
-                <TableHead>Manager token</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead className="w-64">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+          <table className="w-full text-sm">
+            <tbody>
               {data.swarms.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="py-10 text-center text-sm text-muted-foreground"
-                  >
+                <tr>
+                  <td colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
                     No swarms recorded yet.
-                  </TableCell>
-                </TableRow>
+                  </td>
+                </tr>
               ) : (
                 data.swarms.map((swarm) => {
                   const managerHost =
@@ -247,29 +226,26 @@ function SwarmContent({
                     swarm.managerHostId
 
                   return (
-                    <TableRow key={swarm.id}>
-                      <TableCell className="align-top">
-                        <div className="space-y-1">
-                          <div className="font-medium">{managerHost}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {swarm.advertiseAddr || "no advertise addr"}
-                          </div>
+                    <tr key={swarm.id} className="border-b border-border transition-colors hover:bg-muted/30">
+                      <td className="w-1 p-0">
+                        <div className="h-full min-h-[2.75rem] w-1" style={{ backgroundColor: "oklch(0.73 0.14 205)" }} />
+                      </td>
+                      <td className="py-2 pl-3 pr-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-medium text-foreground">{managerHost}</span>
                         </div>
-                      </TableCell>
-                      <TableCell className="align-top text-sm text-muted-foreground">
-                        {swarm.swarmId || "unknown"}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <TokenCell value={swarm.workerToken} />
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <TokenCell value={swarm.managerToken} />
-                      </TableCell>
-                      <TableCell className="align-top text-sm text-muted-foreground">
-                        {new Date(swarm.createdAt).toLocaleString()}
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <div className="flex flex-wrap gap-2">
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">{swarm.advertiseAddr || "no advertise addr"}</div>
+                        <div className="font-mono text-[11px] text-muted-foreground/60">{swarm.swarmId || "no swarm id"}</div>
+                      </td>
+                      <td className="py-2 pr-2 text-[11px] text-muted-foreground">
+                        <div className="space-y-1">
+                          <TokenCell value={swarm.workerToken} />
+                          <TokenCell value={swarm.managerToken} />
+                        </div>
+                        <div className="mt-1 text-muted-foreground/60">{new Date(swarm.createdAt).toLocaleString()}</div>
+                      </td>
+                      <td className="py-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex flex-wrap justify-end gap-2">
                           <Button
                             variant="outline"
                             size="sm"
@@ -298,13 +274,13 @@ function SwarmContent({
                             {saving === `delete:${swarm.id}` ? "Deleting..." : "Delete"}
                           </Button>
                         </div>
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   )
                 })
               )}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         </div>
       </div>
 

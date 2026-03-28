@@ -23,7 +23,7 @@ export function PageShell({
   children,
 }: PageShellProps) {
   return (
-    <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-6 p-4 md:p-6">
       <div className="flex flex-col gap-4 border-b border-border pb-5">
         <Badge
           variant="outline"

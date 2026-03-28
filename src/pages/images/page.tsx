@@ -27,17 +27,10 @@ import {
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import {
   loadImagesPageData,
   pullManagedImage,
   removeManagedImage,
+  type ImageRow,
   type ImagesPageData,
   useSectionData,
 } from "@/lib/section-data"
@@ -352,6 +345,12 @@ export function ImagesPage({ data }: ImagesPageProps = {}) {
   )
 }
 
+function imageSwatchColor(image: ImageRow): string {
+  if (image.dangling) return "transparent"
+  if (image.containers > 0) return "#10b981"
+  return "oklch(0.73 0.14 205)"
+}
+
 function ImagesContent({
   data,
   onOpen,
@@ -363,11 +362,11 @@ function ImagesContent({
 }) {
   return (
     <div id="catalog" className="flex flex-col gap-4">
-      <div className="rounded-none border border-border bg-background">
+      <div className="overflow-hidden rounded-none border border-border bg-background">
         <div className="border-b border-border px-6 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="text-lg font-semibold text-foreground">
-              Image table
+              Image catalog
             </div>
             <Button variant="outline" size="sm" onClick={onReload}>
               <RiRefreshLine className="size-4" />
@@ -376,59 +375,46 @@ function ImagesContent({
           </div>
         </div>
         <div className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Reference</TableHead>
-                <TableHead>Host count</TableHead>
-                <TableHead>Containers</TableHead>
-                <TableHead>Size</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead className="w-28">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.images.map((image) => (
-                <TableRow key={image.id}>
-                  <TableCell>
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onOpen(image.id)}
-                          className="text-left font-medium text-foreground hover:underline"
-                        >
-                          {image.reference}
-                        </button>
-                        {image.dangling ? (
-                          <Badge variant="outline" className="rounded-none">
-                            dangling
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {image.id}
-                      </div>
+          <table className="w-full text-sm">
+            <tbody>
+              {data.images.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="py-10 text-center text-sm text-muted-foreground">
+                    No images in the catalog.
+                  </td>
+                </tr>
+              ) : data.images.map((image) => (
+                <tr
+                  key={image.id}
+                  className="group cursor-pointer border-b border-border transition-colors hover:bg-muted/30"
+                  onClick={() => onOpen(image.id)}
+                >
+                  <td className="w-1 p-0">
+                    <div
+                      className="h-full min-h-[2.75rem] w-1 transition-colors"
+                      style={{ backgroundColor: imageSwatchColor(image) }}
+                    />
+                  </td>
+                  <td className="py-2 pl-3 pr-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-medium text-foreground">{image.reference}</span>
+                      {image.dangling ? (
+                        <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs">dangling</Badge>
+                      ) : null}
+                      {image.hostNames.length > 0 ? (
+                        <span className="text-xs text-muted-foreground">{image.hostNames.join(", ")}</span>
+                      ) : null}
                     </div>
-                  </TableCell>
-                  <TableCell>{image.hostCount}</TableCell>
-                  <TableCell>{image.containers}</TableCell>
-                  <TableCell>{image.size}</TableCell>
-                  <TableCell>{image.created}</TableCell>
-                  <TableCell>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rounded-none"
-                      onClick={() => onOpen(image.id)}
-                    >
-                      Open
-                    </Button>
-                  </TableCell>
-                </TableRow>
+                    <div className="mt-0.5 max-w-md truncate font-mono text-[11px] text-muted-foreground">{image.id}</div>
+                  </td>
+                  <td className="py-2 pr-4 text-right text-[11px] text-muted-foreground">
+                    <div>{image.hostCount} host{image.hostCount === 1 ? "" : "s"} · {image.containers} ctr</div>
+                    <div>{image.size} · {image.created}</div>
+                  </td>
+                </tr>
               ))}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

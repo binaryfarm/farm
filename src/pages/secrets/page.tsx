@@ -1,4 +1,4 @@
-import { RiAddLine, RiRefreshLine } from "@remixicon/react"
+import { RiAddLine, RiDeleteBinLine, RiMoreLine, RiRefreshLine } from "@remixicon/react"
 import { useEffect, useMemo, useState } from "react"
 
 import { PageShell } from "@/components/page-shell"
@@ -12,6 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   Field,
   FieldContent,
@@ -27,14 +34,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
 import {
   createSecretRecord,
@@ -423,99 +422,79 @@ function SecretsContent({
           <div className="border-b border-border px-6 py-4 text-lg font-semibold text-foreground">
             Secret registry
           </div>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Scope</TableHead>
-                <TableHead>Targets</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead className="w-40">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.secrets.map((secret) => (
-                <TableRow key={secret.id}>
-                  <TableCell>
-                    <button
-                      type="button"
-                      onClick={() => onOpen(secret.id)}
-                      className="flex w-full flex-col gap-1 text-left"
-                    >
-                      <div className="font-medium text-foreground">
-                        {secret.name}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {secret.id}
-                      </div>
-                    </button>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="outline"
-                      className="rounded-none capitalize"
-                    >
-                      {secret.scope}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="max-w-56">
-                    {secret.targets.length > 0 ? (
-                      <div className="flex flex-wrap gap-1">
-                        {secret.targets.slice(0, 2).map((target) => (
-                          <Badge
-                            key={target}
-                            variant="secondary"
-                            className="rounded-none"
-                          >
-                            {target}
-                          </Badge>
-                        ))}
-                        {secret.targets.length > 2 ? (
-                          <Badge variant="outline" className="rounded-none">
-                            +{secret.targets.length - 2}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        cluster-wide
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>{secret.createdText}</TableCell>
-                  <TableCell>
-                    <div className="space-y-1">
-                      <div>{secret.updatedText}</div>
-                      <Badge variant="outline" className="rounded-none">
-                        encrypted
+          <table className="w-full text-sm">
+            <tbody>
+              {data.secrets.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
+                    No secrets in the registry.
+                  </td>
+                </tr>
+              ) : data.secrets.map((secret) => (
+                <tr
+                  key={secret.id}
+                  className="group cursor-pointer border-b border-border transition-colors hover:bg-muted/30"
+                  onClick={(e) => { e.stopPropagation(); onOpen(secret.id) }}
+                >
+                  <td className="w-1 p-0">
+                    <div
+                      className="h-full min-h-[2.75rem] w-1 transition-colors"
+                      style={{ backgroundColor: secret.targets.length > 0 ? "oklch(0.73 0.14 205)" : "transparent" }}
+                    />
+                  </td>
+                  <td className="py-2 pl-3 pr-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-medium text-foreground">{secret.name}</span>
+                      <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs capitalize">
+                        {secret.scope}
                       </Badge>
+                      {secret.targets.slice(0, 2).map((target) => (
+                        <Badge key={target} variant="secondary" className="rounded-none px-1.5 py-0 text-xs">
+                          {target}
+                        </Badge>
+                      ))}
+                      {secret.targets.length > 2 ? (
+                        <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs">
+                          +{secret.targets.length - 2}
+                        </Badge>
+                      ) : null}
                     </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-none"
-                        onClick={() => onOpen(secret.id)}
-                      >
-                        Open
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-none"
-                        onClick={() => onDelete(secret.id)}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
+                    <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{secret.id}</div>
+                  </td>
+                  <td className="py-2 pr-4 text-[11px] text-muted-foreground">
+                    <div>updated {secret.updatedText}</div>
+                    <div className="text-muted-foreground/60">created {secret.createdText} · encrypted</div>
+                  </td>
+                  <td className="w-10 py-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7 rounded-none text-muted-foreground hover:text-foreground"
+                        >
+                          <RiMoreLine className="size-3.5" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-36 rounded-none">
+                        <DropdownMenuItem onClick={() => onOpen(secret.id)}>
+                          Details
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => onDelete(secret.id)}
+                        >
+                          <RiDeleteBinLine className="size-3.5" />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </td>
+                </tr>
               ))}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         </div>
       ) : null}
 

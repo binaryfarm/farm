@@ -348,6 +348,7 @@ export function AppsPage() {
           data={data}
           onReload={resource.reload}
           onOpen={(id) => setSelectedAppId(id)}
+          onClearFocus={() => setSelectedAppId(null)}
           onLogs={(id) =>
             navigateSubsection(`/apps/logs/${encodeURIComponent(id)}`)
           }
@@ -944,6 +945,7 @@ function AppsContent({
   data,
   onReload,
   onOpen,
+  onClearFocus,
   onLogs,
   onDeploy,
   onToggle,
@@ -954,6 +956,7 @@ function AppsContent({
   data: AppsPageData
   onReload: () => void
   onOpen: (id: string) => void
+  onClearFocus: () => void
   onLogs: (id: string) => void
   onDeploy: (id: string) => void
   onToggle: (id: string) => void
@@ -962,8 +965,6 @@ function AppsContent({
   onDelete: (id: string) => void
 }) {
   const [query, setQuery] = useState("")
-  const [hostFilter, setHostFilter] = useState("__all__")
-  const [stateFilter, setStateFilter] = useState("__all__")
   const filteredApps = useMemo(() => {
     const needle = query.trim().toLowerCase()
 
@@ -985,16 +986,9 @@ function AppsContent({
           .toLowerCase()
           .includes(needle)
 
-      const matchesHost = hostFilter === "__all__" || app.hostId === hostFilter
-
-      const matchesState =
-        stateFilter === "__all__" ||
-        app.desiredStatus === stateFilter ||
-        app.deploymentState === stateFilter
-
-      return matchesQuery && matchesHost && matchesState
+      return matchesQuery
     })
-  }, [data.apps, hostFilter, query, stateFilter])
+  }, [data.apps, query])
 
   return (
     <div className="flex flex-col gap-4">
@@ -1046,11 +1040,12 @@ function AppsContent({
       <div
         id="registry"
         className="overflow-hidden rounded-none border border-border bg-background"
+        onClick={onClearFocus}
       >
         <div className="border-b border-border px-6 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="text-lg font-semibold text-foreground">
-              Application registry
+              Applications
             </div>
           </div>
         </div>

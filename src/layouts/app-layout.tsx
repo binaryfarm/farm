@@ -44,7 +44,7 @@ export function AppLayout() {
           onOpenSettings={() => navigate("/settings")}
           onLogout={() => void handleLogout()}
         />
-        <SidebarInset>
+        <SidebarInset className="overflow-hidden">
           <SiteHeader eyebrow={current.eyebrow} title={current.title} />
           <Outlet />
         </SidebarInset>

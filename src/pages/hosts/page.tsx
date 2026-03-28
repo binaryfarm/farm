@@ -1,6 +1,6 @@
-import { RiTerminalBoxLine } from "@remixicon/react"
 import { useMemo, useState } from "react"
 
+import { HostDataTable } from "@/components/host-data-row"
 import { PageShell } from "@/components/page-shell"
 import { StatGrid } from "@/components/stat-grid"
 import {
@@ -15,7 +15,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -25,14 +24,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import {
   buildRunnerInstallCommand,
   createHostRecord,
@@ -405,13 +396,14 @@ function HostsContent({
           <div
             id="inventory"
             className="overflow-hidden rounded-none border border-border bg-background"
+            onClick={() => onSelectHost(null)}
           >
             <div className="border-b border-border px-6 py-4">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div className="text-lg font-semibold text-foreground">
                   Enrollment + telemetry
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <div className="w-[14rem]">
                     <Input
                       value={hostQuery}
@@ -444,159 +436,28 @@ function HostsContent({
               </div>
             </div>
             <div className="p-0">
-              <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+              <div className="flex items-center border-b border-border px-4 py-3">
                 <div className="text-xs text-muted-foreground">
                   Showing {visibleHosts.length} of {data.hosts.length} hosts
                   {selectedHostId
                     ? ` • focused on ${selectedHost?.name ?? "selected host"}`
                     : ""}
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rounded-none"
-                  onClick={() => onSelectHost(null)}
-                  disabled={!selectedHostId}
-                >
-                  Clear focus
-                </Button>
               </div>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-12" />
-                    <TableHead>Host</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Resources</TableHead>
-                    <TableHead>Inventory</TableHead>
-                    <TableHead>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleHosts.length ? (
-                    visibleHosts.map((host) => (
-                      <TableRow
-                        key={host.id}
-                        className={
-                          selectedHostId === host.id
-                            ? "bg-accent/40"
-                            : undefined
-                        }
-                      >
-                        <TableCell>
-                          <Checkbox
-                            checked={selectedHostId === host.id}
-                            onCheckedChange={(checked) => {
-                              onSelectHost(checked === true ? host.id : null)
-                            }}
-                            aria-label={`Focus ${host.name}`}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <button
-                            type="button"
-                            onClick={() => onSelectHost(host.id)}
-                            className="space-y-1 text-left"
-                          >
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium text-foreground">
-                                {host.name}
-                              </span>
-                              {host.isLocal ? (
-                                <Badge
-                                  variant="secondary"
-                                  className="rounded-none"
-                                >
-                                  local
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground">
-                              {host.ip} /{" "}
-                              {host.runnerHostname || "runner not enrolled"}
-                            </div>
-                          </button>
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1">
-                            <Badge
-                              variant={host.online ? "default" : "outline"}
-                              className="rounded-none capitalize"
-                            >
-                              {host.online ? "online" : "offline"}
-                            </Badge>
-                            <div className="text-[11px] text-muted-foreground">
-                              seen {host.lastSeenText}
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1 text-[11px] text-muted-foreground">
-                            <div>{host.cpuText} CPU</div>
-                            <div>{host.memoryText} RAM</div>
-                            <div>{host.diskText} disk</div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1 text-[11px] text-muted-foreground">
-                            <div>
-                              {host.runningContainers} running containers
-                            </div>
-                            <div>
-                              {host.inventoryCount} total inventory rows
-                            </div>
-                            <div>{host.runtime}</div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="rounded-none"
-                              onClick={() => onSelectHost(host.id)}
-                            >
-                              Focus
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="rounded-none"
-                              onClick={() => void onEnroll(host)}
-                              disabled={enrollingHostId === host.id}
-                            >
-                              <RiTerminalBoxLine className="size-4" />
-                              {enrollingHostId === host.id
-                                ? "Generating..."
-                                : "Install runner"}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="rounded-none"
-                              onClick={() => void onRunInventorySnapshot(host)}
-                              disabled={runningCommandId === host.id}
-                            >
-                              {runningCommandId === host.id
-                                ? "Running..."
-                                : "Snapshot"}
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  ) : (
-                    <TableRow>
-                      <TableCell
-                        colSpan={6}
-                        className="py-10 text-center text-sm text-muted-foreground"
-                      >
-                        No hosts match the current filters.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+              <HostDataTable
+                hosts={visibleHosts}
+                focusedId={selectedHostId}
+                enrollingId={enrollingHostId}
+                snapshotId={runningCommandId}
+                callbacks={{
+                  onFocus: onSelectHost,
+                  onEnroll: (host) => void onEnroll(host),
+                  onSnapshot: (host) => void onRunInventorySnapshot(host),
+                  onVerifyBootstrap: (host) => void onVerifyBootstrap(host),
+                  onInstallBootstrap: (host) => void onInstallBootstrap(host),
+                  onDelete: onDeleteHost,
+                }}
+              />
             </div>
           </div>
         ) : (
@@ -709,7 +570,6 @@ function HostsContent({
                         onClick={() => void onEnroll(selectedHost)}
                         disabled={enrollingHostId === selectedHost.id}
                       >
-                        <RiTerminalBoxLine className="size-4" />
                         {enrollingHostId === selectedHost.id
                           ? "Generating..."
                           : "Install runner"}
@@ -962,7 +822,6 @@ function SelectedHostPanel({
                 onClick={() => void onEnroll(selectedHost)}
                 disabled={enrollingHostId === selectedHost.id}
               >
-                <RiTerminalBoxLine className="size-4" />
                 {enrollingHostId === selectedHost.id
                   ? "Generating..."
                   : "Install runner"}
