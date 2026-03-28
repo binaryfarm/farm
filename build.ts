@@ -1,10 +1,22 @@
-export {};
+import tailwind from "bun-plugin-tailwind"
 
-await Bun.$`rm -rf dist`;
+await Bun.$`rm -rf dist`
 
-const result = await Bun.$`bun build --compile --outfile=./dist/runner ./srv/runner.ts`
-if (result.exitCode !== 0) {
-  process.exit(result.exitCode)
+const app = await Bun.build({
+  entrypoints: ["./srv/app.ts"],
+  compile: { outfile: "./dist/farm" },
+  minify: true,
+  plugins: [tailwind],
+})
+
+if (!app.success) {
+  for (const log of app.logs) console.error(log)
+  process.exit(1)
 }
 
-console.log(`Built runner binary into ./dist`);
+const runner = await Bun.$`bun build --compile --target=bun-linux-x64 --outfile=./dist/runner ./srv/runner.ts`
+if (runner.exitCode !== 0) {
+  process.exit(runner.exitCode)
+}
+
+console.log("Built: dist/farm (server + UI) + dist/runner (linux x64)")
