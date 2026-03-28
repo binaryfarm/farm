@@ -1,5 +1,5 @@
 import type { FormEvent } from "react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -10,19 +10,15 @@ import { fetchAuthOptions, type AuthOptionsResponse, loginOperator } from "@/lib
 import { useMatrixRain } from "@/hooks/use-rain-effect"
 import { useAnsiWave } from "@/hooks/use-ansi-wave"
 import { FieldSeparator } from "@/components/ui/field"
+import { BootText } from "@/components/boot-text"
+import { Separator } from "@/components/ui/separator"
 
 type FormSubmitEvent = FormEvent<HTMLFormElement>
 
 export function LoginPage() {
-  function getRandomInt(max: number): number {
-    return Math.floor(Math.random() * max);
-  }
-  const ra = getRandomInt(2);
-  if (ra > 0) {
-    useMatrixRain("background")
-  } else {
-    useAnsiWave("background")
-  }
+  const effect = useRef(Math.random() < 0.5 ? "rain" : "wave")
+  useMatrixRain(effect.current === "rain" ? "background" : "__none__")
+  useAnsiWave(effect.current === "wave" ? "background" : "__none__")
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [username, setUsername] = useState("admin")
@@ -55,10 +51,7 @@ export function LoginPage() {
       setLoginLoading(false)
     }
   }
-  const printTime = () => {
-    const d = new Date();
-    return `${d.getUTCHours()}:${d.getUTCMinutes()}Z`
-  }
+
   return (
     <main className="relative min-h-screen overflow-hidden bg-background text-foreground scrollbar-transparent">
       <canvas id="background" className="absolute inset-0 w-full h-full pointer-events-none" />
@@ -66,10 +59,10 @@ export function LoginPage() {
         <Card className="w-full max-w-lg border-border">
           <CardHeader className="space-y-3 border-b border-border">
             <CardTitle className="text-xl tracking-tight">
-              Binary Farm
+              <BootText duration={5000} className="font-mono">//+/ BINARY FARM //-///+++</BootText>
             </CardTitle>
             <p className="text-sm text-muted-foreground">
-              Sign in with your email address.
+              <BootText>Sign in with your email address to access the farm.</BootText>
             </p>
           </CardHeader>
           <CardContent className="space-y-5 pt-6">
@@ -99,10 +92,10 @@ export function LoginPage() {
 
               </div>
               {loginError ? (
-                <p className="text-sm text-destructive">{loginError}</p>
+                <p className="text-sm text-destructive"><BootText>{loginError}</BootText></p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  {printTime()}
+
                 </p>
               )}
 
@@ -114,7 +107,7 @@ export function LoginPage() {
                 {loginLoading ? "Signing in..." : "Sign in"}
               </Button>
             </form>
-
+            <Separator />
             {authOptions?.oidc.enabled ? (
               <div className="space-y-3 border-t border-border pt-5">
                 <p className="text-xs text-muted-foreground">

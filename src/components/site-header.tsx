@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/breadcrumb"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
+import { BootText } from "./boot-text"
 
 type SiteHeaderProps = {
   eyebrow: string
@@ -29,7 +30,7 @@ export function SiteHeader({ eyebrow, title, actions }: SiteHeaderProps) {
           />
           <div className="min-w-0">
             <div className="mb-1 text-[10px] tracking-[0.22em] text-muted-foreground uppercase">
-              {eyebrow}
+              <BootText>{eyebrow}</BootText>
             </div>
             <Breadcrumb>
               <BreadcrumbList>

@@ -3,6 +3,7 @@ import { NavLink } from "react-router-dom"
 
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
+import { BootText } from "./boot-text"
 
 type PageShellProps = {
   eyebrow: string
@@ -28,10 +29,12 @@ export function PageShell({
           variant="outline"
           className="w-fit px-2 py-1 text-[10px] tracking-[0.16em] uppercase"
         >
-          {eyebrow}
+          <BootText>{eyebrow}</BootText>
         </Badge>
         <div className="max-w-3xl">
-          <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            <BootText duration={title.length * 200}>{title}</BootText>
+          </h1>
           {description ? (
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {description}

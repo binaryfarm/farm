@@ -16,6 +16,7 @@ import {
   RiSettings3Line,
   RiArrowDropDownLine,
   RiArrowDropRightLine,
+  RiBrainAi3Line,
 } from "@remixicon/react"
 import { NavLink, useLocation } from "react-router-dom"
 
@@ -42,6 +43,7 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from "@/components/ui/sidebar"
+import { BootText } from "./boot-text"
 
 const navigationIcons: Record<
   AppSection,
@@ -79,13 +81,17 @@ export function AppSidebar({
     <Sidebar collapsible="icon" variant="inset">
       <SidebarHeader className="gap-0 border-b border-sidebar-border px-2 py-3">
         <div className="flex items-center gap-3 px-2">
-          <div className="flex size-9 items-center justify-center border border-sidebar-border bg-sidebar text-sidebar-primary">
-            <RiFolderChartLine className="size-4" />
+          <div className="flex size-9 items-center justify-center bg-sidebar text-sidebar-primary">
+            <RiBrainAi3Line className="size-6" />
           </div>
           <div className="min-w-0 group-data-[collapsible=icon]:hidden">
-            <div className="truncate text-sm font-semibold">Binary Farm</div>
+            <div className="truncate text-sm font-semibold">
+              <BootText duration={2000}>
+                Binary Farm
+              </BootText>
+            </div>
             <div className="truncate text-xs text-sidebar-foreground/60">
-              Docker management plane
+              AI Orchestration
             </div>
           </div>
         </div>
