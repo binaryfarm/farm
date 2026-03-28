@@ -5,7 +5,6 @@ import { PageShell } from "@/components/page-shell"
 import { StatGrid } from "@/components/stat-grid"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -38,14 +37,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { AppDataTable } from "@/components/app-data-row"
 import {
   createManagedAppRecord,
   deleteManagedAppRecord,
@@ -361,15 +353,19 @@ export function AppsPage() {
           }
           onDeploy={(id) => {
             const app = data.apps.find((item) => item.id === id)
-            if (app) {
-              void handleDeployApp(app)
-            }
+            if (app) void handleDeployApp(app)
           }}
           onToggle={(id) => {
             const app = data.apps.find((item) => item.id === id)
-            if (app) {
-              void handleToggleApp(app)
-            }
+            if (app) void handleToggleApp(app)
+          }}
+          onRestart={(id) => {
+            const app = data.apps.find((item) => item.id === id)
+            if (app) void handleAppCommand("restart", app)
+          }}
+          onKill={(id) => {
+            const app = data.apps.find((item) => item.id === id)
+            if (app) void handleAppCommand("kill", app)
           }}
           onDelete={(id) => setDeleteTargetId(id)}
         />
@@ -951,6 +947,8 @@ function AppsContent({
   onLogs,
   onDeploy,
   onToggle,
+  onRestart,
+  onKill,
   onDelete,
 }: {
   data: AppsPageData
@@ -959,13 +957,13 @@ function AppsContent({
   onLogs: (id: string) => void
   onDeploy: (id: string) => void
   onToggle: (id: string) => void
+  onRestart: (id: string) => void
+  onKill: (id: string) => void
   onDelete: (id: string) => void
 }) {
   const [query, setQuery] = useState("")
   const [hostFilter, setHostFilter] = useState("__all__")
   const [stateFilter, setStateFilter] = useState("__all__")
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
-
   const filteredApps = useMemo(() => {
     const needle = query.trim().toLowerCase()
 
@@ -997,30 +995,6 @@ function AppsContent({
       return matchesQuery && matchesHost && matchesState
     })
   }, [data.apps, hostFilter, query, stateFilter])
-
-  const allVisibleSelected =
-    filteredApps.length > 0 &&
-    filteredApps.every((app) => selectedIds.includes(app.id))
-  const selectedApps = data.apps.filter((app) => selectedIds.includes(app.id))
-  const selectedManagedApps = selectedApps.filter((app) => app.managed)
-
-  function toggleRow(id: string, checked: boolean) {
-    setSelectedIds((current) =>
-      checked
-        ? Array.from(new Set([...current, id]))
-        : current.filter((value) => value !== id)
-    )
-  }
-
-  function toggleAll(checked: boolean) {
-    setSelectedIds((current) =>
-      checked
-        ? Array.from(
-            new Set([...current, ...filteredApps.map((app) => app.id)])
-          )
-        : current.filter((id) => !filteredApps.some((app) => app.id === id))
-    )
-  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -1084,9 +1058,6 @@ function AppsContent({
               {filteredApps.length} visible
             </Badge>
             <Badge variant="outline" className="rounded-none">
-              {selectedApps.length} selected
-            </Badge>
-            <Badge variant="outline" className="rounded-none">
               {filteredApps.filter((app) => !app.managed).length} unmanaged
             </Badge>
             <Button variant="outline" size="sm" onClick={onReload}>
@@ -1096,46 +1067,6 @@ function AppsContent({
           </div>
         </div>
 
-        {selectedApps.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-border bg-background px-4 py-3 text-sm">
-            <div className="text-muted-foreground">
-              {selectedApps.length} app{selectedApps.length === 1 ? "" : "s"}{" "}
-              selected
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-none"
-                onClick={() =>
-                  selectedManagedApps.forEach((app) => onDeploy(app.id))
-                }
-                disabled={selectedManagedApps.length === 0}
-              >
-                Deploy selected
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-none"
-                onClick={() =>
-                  selectedManagedApps.forEach((app) => onToggle(app.id))
-                }
-                disabled={selectedManagedApps.length === 0}
-              >
-                Toggle desired state
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="rounded-none"
-                onClick={() => setSelectedIds([])}
-              >
-                Clear selection
-              </Button>
-            </div>
-          </div>
-        ) : null}
       </div>
 
       <div
@@ -1150,194 +1081,24 @@ function AppsContent({
           </div>
         </div>
         <div className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-10">
-                  <Checkbox
-                    checked={allVisibleSelected}
-                    onCheckedChange={(checked) => toggleAll(Boolean(checked))}
-                    aria-label="Select all visible apps"
-                  />
-                </TableHead>
-                <TableHead>App</TableHead>
-                <TableHead>Host</TableHead>
-                <TableHead>State</TableHead>
-                <TableHead>Runtime</TableHead>
-                <TableHead>Ports</TableHead>
-                <TableHead>Storage</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead className="w-48">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredApps.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={9}
-                    className="py-10 text-center text-sm text-muted-foreground"
-                  >
-                    No apps match the current filters.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredApps.map((app) => (
-                  <TableRow
-                    key={app.id}
-                    className={app.managed ? undefined : "bg-muted/40"}
-                  >
-                    <TableCell className="align-top">
-                      <Checkbox
-                        checked={selectedIds.includes(app.id)}
-                        onCheckedChange={(checked) =>
-                          toggleRow(app.id, Boolean(checked))
-                        }
-                        aria-label={`Select ${app.name}`}
-                      />
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <button
-                        type="button"
-                        onClick={() => onOpen(app.id)}
-                        className="flex w-full flex-col gap-2 text-left"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium">{app.name}</span>
-                          <Badge
-                            variant={app.managed ? "outline" : "secondary"}
-                            className="rounded-none"
-                          >
-                            {app.managed ? "managed" : "unmanaged"}
-                          </Badge>
-                          {app.name.includes("/") ? (
-                            <Badge variant="outline" className="rounded-none">
-                              {app.name.split("/")[0]}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {app.image}
-                        </div>
-                      </button>
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <div className="space-y-1">
-                        <div>{app.hostName || "Unassigned"}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {app.commandPreview}
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <div className="space-y-2">
-                        <DeploymentBadge
-                          state={app.deploymentState}
-                          managed={app.managed}
-                        />
-                        <Badge
-                          variant="outline"
-                          className="rounded-none capitalize"
-                        >
-                          {app.managed
-                            ? `desired ${app.desiredStatus}`
-                            : `runtime ${app.desiredStatus}`}
-                        </Badge>
-                        {app.lastDeployError ? (
-                          <p className="max-w-xs text-xs text-destructive">
-                            {app.lastDeployError}
-                          </p>
-                        ) : (
-                          <p className="text-xs text-muted-foreground">
-                            Last deploy {app.lastDeployedText}
-                          </p>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="align-top text-sm text-muted-foreground">
-                      {app.runtimeStatus}
-                    </TableCell>
-                    <TableCell className="align-top text-sm text-muted-foreground">
-                      {app.ports}
-                    </TableCell>
-                    <TableCell className="align-top text-sm text-muted-foreground">
-                      {app.volumes}
-                    </TableCell>
-                    <TableCell className="align-top text-sm text-muted-foreground">
-                      {app.updatedText}
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onOpen(app.id)}
-                        >
-                          Open
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onLogs(app.id)}
-                        >
-                          Logs
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onDeploy(app.id)}
-                          disabled={!app.managed}
-                        >
-                          Deploy
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onToggle(app.id)}
-                          disabled={!app.managed}
-                        >
-                          {app.desiredStatus === "running" ? "Stop" : "Start"}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onDelete(app.id)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+          <AppDataTable
+            apps={filteredApps}
+            callbacks={{
+              onOpen,
+              onLogs,
+              onDeploy,
+              onToggle,
+              onRestart,
+              onKill,
+              onDelete,
+            }}
+          />
         </div>
       </div>
     </div>
   )
 }
 
-function DeploymentBadge({
-  state,
-  managed,
-}: {
-  state: string
-  managed: boolean
-}) {
-  if (!managed || state === "unmanaged") {
-    return <Badge variant="outline">Unmanaged</Badge>
-  }
-
-  if (state === "failed") {
-    return <Badge variant="destructive">Failed</Badge>
-  }
-
-  if (state === "deployed") {
-    return <Badge className="rounded-none">Deployed</Badge>
-  }
-
-  return <Badge variant="outline">Pending</Badge>
-}
 
 function RowPair({ label, value }: { label: string; value: string }) {
   return (
