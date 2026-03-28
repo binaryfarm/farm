@@ -1,30 +1,31 @@
 import { setControlPlaneState, getControlPlaneState, recordActivity } from "../db/db"
 import { ensureOperator, operatorUsername } from "../auth/session"
 import { getOrgEmailDomain, normalizeEmailDomain, setOidcSettings, setOrgEmailDomain } from "../auth/config"
-import { forbidden, json, unauthorized } from "../http/response"
+
 import { buildSettingsSnapshot } from "../settings/snapshot"
 import type { AppContext, RouteMap } from "./types"
+import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 
 export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/settings"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const origin = new URL(request.url).origin
-      return json({
+      return Response.json({
         settings: buildSettingsSnapshot(origin, ctx.localHostId),
         generatedAt: Date.now(),
       })
     },
     PATCH: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden("Admin access required")
+        return FORBIDDEN("Admin access required")
       }
 
       const origin = new URL(request.url).origin
@@ -60,12 +61,12 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
           orgEmailDomain === undefined &&
           oidc === undefined
         ) {
-          return json({ ok: false, error: "No settings provided" }, { status: 400 })
+          return Response.json({ ok: false, error: "No settings provided" }, { status: 400 })
         }
 
         if (managementPlaneUrl !== undefined) {
           if (!managementPlaneUrl) {
-            return json(
+            return Response.json(
               { ok: false, error: "managementPlaneUrl cannot be empty" },
               { status: 400 }
             )
@@ -73,14 +74,14 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
 
           const parsed = new URL(managementPlaneUrl)
           if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-            return json(
+            return Response.json(
               { ok: false, error: "managementPlaneUrl must use http or https" },
               { status: 400 }
             )
           }
 
           if (parsed.username || parsed.password) {
-            return json(
+            return Response.json(
               {
                 ok: false,
                 error: "managementPlaneUrl cannot include credentials",
@@ -94,7 +95,7 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
 
         if (clusterName !== undefined) {
           if (!clusterName) {
-            return json(
+            return Response.json(
               { ok: false, error: "clusterName cannot be empty" },
               { status: 400 }
             )
@@ -111,7 +112,7 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
           if (oidc.issuer !== undefined && oidc.issuer.trim()) {
             const parsedIssuer = new URL(oidc.issuer)
             if (parsedIssuer.protocol !== "http:" && parsedIssuer.protocol !== "https:") {
-              return json(
+              return Response.json(
                 { ok: false, error: "OIDC issuer must use http or https" },
                 { status: 400 }
               )
@@ -139,12 +140,12 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
           oidcClientId: oidc?.clientId,
         })
 
-        return json({
+        return Response.json({
           ok: true,
           settings: buildSettingsSnapshot(origin, ctx.localHostId),
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:

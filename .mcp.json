@@ -7,6 +7,10 @@
                 "-y",
                 "@jpisnice/shadcn-ui-mcp-server"
             ]
+        },
+        "bun_docs": {
+            "type": "http",
+            "url": "https://bun.com/docs/mcp"
         }
     }
 }

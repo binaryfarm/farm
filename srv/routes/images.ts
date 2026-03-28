@@ -1,18 +1,19 @@
 import { getHost, recordActivity } from "../db/db"
 import { docker } from "../docker"
 import { ensureOperator } from "../auth/session"
-import { json, unauthorized } from "../http/response"
+
 import { flattenRuntimeImages } from "../runtime/state"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
 export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/images"] = (request: Request) => {
     if (!ensureOperator(request)) {
-      return unauthorized()
+      return UNAUTHORIZED()
     }
 
     const images = flattenRuntimeImages(ctx.hostRuntime, ctx.localHostId)
-    return json({
+    return Response.json({
       images,
       summary: {
         total: images.length,
@@ -27,13 +28,13 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/images/:hostId"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const images = flattenRuntimeImages(ctx.hostRuntime, ctx.localHostId).filter(
         (image) => image.hostId === request.params.hostId
       )
-      return json({
+      return Response.json({
         hostId: request.params.hostId,
         images,
         summary: {
@@ -48,7 +49,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/images/pull"] = {
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -59,7 +60,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
         const hostId = body.hostId?.trim() || ""
         const image = body.image?.trim() || ""
         if (!hostId || !image) {
-          return json(
+          return Response.json(
             { ok: false, error: "Missing hostId or image" },
             { status: 400 }
           )
@@ -67,14 +68,14 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
 
         const host = getHost(hostId)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const result = await ctx.dispatchCommand(hostId, docker.images.pull(image))
         recordActivity("image.pulled", { image }, hostId)
-        return json({ ok: true, host, result })
+        return Response.json({ ok: true, host, result })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to pull image",
@@ -88,7 +89,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/images/remove"] = {
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -100,7 +101,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
         const hostId = body.hostId?.trim() || ""
         const ref = body.ref?.trim() || ""
         if (!hostId || !ref) {
-          return json(
+          return Response.json(
             { ok: false, error: "Missing hostId or ref" },
             { status: 400 }
           )
@@ -108,7 +109,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
 
         const host = getHost(hostId)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const result = await ctx.dispatchCommand(
@@ -116,9 +117,9 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
           docker.images.remove(ref, Boolean(body.force))
         )
         recordActivity("image.removed", { ref, force: Boolean(body.force) }, hostId)
-        return json({ ok: true, host, result })
+        return Response.json({ ok: true, host, result })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:

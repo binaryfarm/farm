@@ -830,6 +830,11 @@ async function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     headers: authHeaders("GET"),
   })
 
+  if (response.status === 401) {
+    window.location.replace("/logout")
+    throw redirect("/logout")
+  }
+
   if (!response.ok) {
     const body = await response.text()
     try {

@@ -9,7 +9,7 @@ import {
 } from "../db/db"
 import { docker } from "../docker"
 import { parseManagedAppPayload } from "../http/parse"
-import { json, unauthorized } from "../http/response"
+
 import {
   buildAppDeployCommand,
   findManagedAppContainers,
@@ -19,16 +19,17 @@ import {
 } from "../runtime/state"
 import { ensureOperator, operatorUsername } from "../auth/session"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
 export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/apps"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      return json({
+      return Response.json({
         apps: listManagedApps().map((managedApp) => ({
           ...toManagedAppResponse(managedApp, refs),
           runtime: findManagedAppContainers(
@@ -43,7 +44,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
     },
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -66,12 +67,12 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           app: managedApp ? toManagedAppResponse(managedApp, refs) : null,
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to create app",
@@ -85,16 +86,16 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/apps/:id"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       let managedApp = getManagedApp(request.params.id)
       if (!managedApp) {
-        return json({ ok: false, error: "App not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "App not found" }, { status: 404 })
       }
 
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      return json({
+      return Response.json({
         app: {
           ...toManagedAppResponse(managedApp, refs),
           runtime: findManagedAppContainers(
@@ -107,7 +108,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
     },
     PATCH: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -130,11 +131,11 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         if (!managedApp) {
-          return json({ ok: false, error: "App not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "App not found" }, { status: 404 })
         }
 
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           app: {
             ...toManagedAppResponse(managedApp, refs),
@@ -146,7 +147,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
           },
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to update app",
@@ -157,12 +158,12 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
     },
     DELETE: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       let managedApp = getManagedApp(request.params.id)
       if (!managedApp) {
-        return json({ ok: false, error: "App not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "App not found" }, { status: 404 })
       }
 
       const match = findManagedAppContainers(
@@ -180,7 +181,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
             })
           )
         } catch (error) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error:
@@ -194,19 +195,19 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
       }
 
       deleteManagedApp(request.params.id)
-      return json({ ok: true })
+      return Response.json({ ok: true })
     },
   }
 
   app["/api/apps/:id/deploy"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       let managedApp = getManagedApp(request.params.id)
       if (!managedApp) {
-        return json({ ok: false, error: "App not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "App not found" }, { status: 404 })
       }
 
       const assignedHostId =
@@ -224,7 +225,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
 
       const hostId = managedApp.hostId
       if (!hostId) {
-        return json(
+        return Response.json(
           { ok: false, error: "No online host is available for deployment" },
           { status: 400 }
         )
@@ -243,7 +244,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           result,
           app: deployed ? toManagedAppResponse(deployed, refs) : null,
@@ -255,7 +256,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
             error instanceof Error ? error.message : "Unable to deploy app",
           lastDeployedBy: username,
         })
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to deploy app",
@@ -269,12 +270,12 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/apps/:id/logs"] = {
     GET: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const managedApp = getManagedApp(request.params.id)
       if (!managedApp) {
-        return json({ ok: false, error: "App not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "App not found" }, { status: 404 })
       }
 
       const matches = findManagedAppContainers(
@@ -284,7 +285,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
       )
       const match = matches[0]
       if (!match) {
-        return json(
+        return Response.json(
           { ok: false, error: "No running container found for app" },
           { status: 404 }
         )
@@ -316,7 +317,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         ? lines.filter((line) => line.toLowerCase().includes(search.toLowerCase()))
         : lines
 
-      return json({
+      return Response.json({
         ok: true,
         container: match,
         logs: filteredLines.join("\n"),
@@ -330,12 +331,12 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/apps/:id/stop"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const managedApp = getManagedApp(request.params.id)
       if (!managedApp?.hostId) {
-        return json({ ok: false, error: "App not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "App not found" }, { status: 404 })
       }
 
       const match = findManagedAppContainers(
@@ -344,7 +345,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         managedApp
       )[0]
       if (!match) {
-        return json({ ok: false, error: "No container found for app" }, { status: 404 })
+        return Response.json({ ok: false, error: "No container found for app" }, { status: 404 })
       }
 
       const result = await ctx.dispatchCommand(
@@ -352,19 +353,19 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         docker.containers.stop(match.id)
       )
       updateManagedApp(request.params.id, { desiredStatus: "stopped" })
-      return json({ ok: true, result })
+      return Response.json({ ok: true, result })
     },
   }
 
   app["/api/apps/:id/restart"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const managedApp = getManagedApp(request.params.id)
       if (!managedApp?.hostId) {
-        return json({ ok: false, error: "App not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "App not found" }, { status: 404 })
       }
 
       const match = findManagedAppContainers(
@@ -373,7 +374,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         managedApp
       )[0]
       if (!match) {
-        return json({ ok: false, error: "No container found for app" }, { status: 404 })
+        return Response.json({ ok: false, error: "No container found for app" }, { status: 404 })
       }
 
       const result = await ctx.dispatchCommand(
@@ -381,19 +382,19 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         docker.containers.restart(match.id)
       )
       updateManagedApp(request.params.id, { desiredStatus: "running" })
-      return json({ ok: true, result })
+      return Response.json({ ok: true, result })
     },
   }
 
   app["/api/apps/:id/kill"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const managedApp = getManagedApp(request.params.id)
       if (!managedApp?.hostId) {
-        return json({ ok: false, error: "App not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "App not found" }, { status: 404 })
       }
 
       const match = findManagedAppContainers(
@@ -402,7 +403,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         managedApp
       )[0]
       if (!match) {
-        return json({ ok: false, error: "No container found for app" }, { status: 404 })
+        return Response.json({ ok: false, error: "No container found for app" }, { status: 404 })
       }
 
       const result = await ctx.dispatchCommand(
@@ -410,7 +411,7 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         docker.containers.kill(match.id)
       )
       updateManagedApp(request.params.id, { desiredStatus: "stopped" })
-      return json({ ok: true, result })
+      return Response.json({ ok: true, result })
     },
   }
 }

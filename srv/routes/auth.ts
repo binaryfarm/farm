@@ -14,7 +14,7 @@ import {
   updateOperatorOidcSubject,
   updateOperatorPassword,
 } from "../db/db"
-import { forbidden, json, unauthorized } from "../http/response"
+
 import {
   CSRF_COOKIE_NAME,
   generateToken,
@@ -28,6 +28,7 @@ import {
   verifySecret,
 } from "../security"
 import type { AppContext, RouteMap } from "./types"
+import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 
 function readCookie(request: Request, name: string) {
   const cookieHeader = request.headers.get("cookie") || ""
@@ -86,7 +87,7 @@ function authSuccessResponse(
     return new Response(null, { status: 302, headers })
   }
 
-  return json(
+  return Response.json(
     {
       ok: true,
       user: sessionPayload.user,
@@ -111,7 +112,7 @@ function validateNewPassword(password: string) {
 export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/auth/options"] = {
     GET: () =>
-      json({
+      Response.json({
         local: { enabled: true },
         oidc: getOidcSettingsSnapshot(),
         orgEmailDomain: getOrgEmailDomain(),
@@ -128,7 +129,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
         const username = body.username?.trim() || ""
         const password = body.password ?? ""
         if (!username || !password) {
-          return json(
+          return Response.json(
             { ok: false, error: "Missing username or password" },
             { status: 400 }
           )
@@ -137,7 +138,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
         const throttleKey = loginThrottleKey(request, username)
         const gate = canAttemptLogin(throttleKey)
         if (!gate.allowed) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error: "Too many failed sign-in attempts. Try again shortly.",
@@ -156,13 +157,13 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
         const operator = verifyOperatorCredentials(username, password)
         if (!operator) {
           recordFailedLogin(throttleKey)
-          return unauthorized("Invalid username or password")
+          return FORBIDDEN("Invalid username or password")
         }
 
         clearFailedLogins(throttleKey)
         return authSuccessResponse(request, ctx, issueSessionToken(operator.id))
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -177,10 +178,10 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/auth/me"] = (request: Request) => {
     const auth = operatorContext(request)
     if (!auth) {
-      return unauthorized()
+      return UNAUTHORIZED()
     }
 
-    return json({
+    return Response.json({
       ok: true,
       user: auth.user,
       session: {
@@ -197,12 +198,12 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/auth/password"] = {
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const auth = verifySessionToken(readBearerToken(request))
       if (!auth) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -214,14 +215,14 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
         const newPassword = body.newPassword ?? ""
 
         if (!currentPassword || !newPassword) {
-          return json(
+          return Response.json(
             { ok: false, error: "currentPassword and newPassword are required" },
             { status: 400 }
           )
         }
 
         if (!validateNewPassword(newPassword)) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error: "New password must be at least 10 characters long",
@@ -232,11 +233,11 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
 
         const operator = getOperatorAuthById(auth.user.id)
         if (!operator || !operator.localAuthEnabled) {
-          return forbidden("Local password login is not enabled for this operator")
+          return FORBIDDEN("Local login not enabled, please contact your administrator")
         }
 
         if (!verifySecret(currentPassword, operator.passwordHash)) {
-          return forbidden("Current password is incorrect")
+          return FORBIDDEN("Incorrect password")
         }
 
         updateOperatorPassword(
@@ -249,7 +250,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
 
         return authSuccessResponse(request, ctx, issueSessionToken(auth.user.id))
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -279,7 +280,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
         )
         return new Response(null, { status: 302, headers })
       } catch (error) {
-        return json(
+        return Response.json(
           { ok: false, error: readOidcErrorMessage(error) },
           { status: 400 }
         )
@@ -291,7 +292,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
     GET: async (request: Request) => {
       try {
         if (!oidcConfigured()) {
-          return json({ ok: false, error: "OIDC is not configured" }, { status: 400 })
+          return Response.json({ ok: false, error: "OIDC is not configured" }, { status: 400 })
         }
 
         const result = await completeOidcAuthentication({
@@ -300,23 +301,23 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         if (!result.email || !result.emailVerified) {
-          return forbidden("OIDC identity must include a verified email")
+          return Response.json({ ok: false, error: "OIDC identity must include a verified email" }, { status: 403 })
         }
 
-        const operator = getOperatorByEmail(result.email)
-        if (!operator) {
-          return forbidden("No operator account matches this OIDC identity")
+        const user = getOperatorByEmail(result.email)
+        if (!user) {
+          return Response.json({ ok: false, error: "Account not found" }, { status: 403 })
         }
 
-        if (operator.oidcSubject && operator.oidcSubject !== result.sub) {
-          return forbidden("OIDC subject mismatch for this operator")
+        if (user.oidcSubject && user.oidcSubject !== result.sub) {
+          return Response.json({ ok: false, error: "Invalid OIDC Subject" }, { status: 403 })
         }
 
-        updateOperatorOidcSubject(operator.id, result.sub, Date.now())
+        updateOperatorOidcSubject(user.id, result.sub, Date.now())
         return authSuccessResponse(
           request,
           ctx,
-          issueSessionToken(operator.id),
+          issueSessionToken(user.id),
           result.redirectTo
         )
       } catch (error) {
@@ -330,7 +331,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
     POST: (request: Request) => {
       const token = readBearerToken(request)
       if (!token) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       revokeSessionToken(token)
@@ -364,7 +365,51 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
         })
       )
 
-      return json({ ok: true }, { headers })
+      return Response.json({ ok: true }, { headers })
     },
+  }
+
+  function logoutAndRedirect(request: Request) {
+    const token = readBearerToken(request) || readCookie(request, SESSION_COOKIE_NAME)
+    if (token) {
+      revokeSessionToken(token)
+    }
+
+    const secure = ctx.requestIsSecure(request)
+    const headers = new Headers()
+    headers.append(
+      "set-cookie",
+      ctx.serializeCookie(SESSION_COOKIE_NAME, "", {
+        httpOnly: true,
+        secure,
+        sameSite: "Strict",
+        maxAge: 0,
+      })
+    )
+    headers.append(
+      "set-cookie",
+      ctx.serializeCookie(CSRF_COOKIE_NAME, "", {
+        secure,
+        sameSite: "Strict",
+        maxAge: 0,
+      })
+    )
+    headers.append(
+      "set-cookie",
+      ctx.serializeCookie(OIDC_STATE_COOKIE_NAME, "", {
+        httpOnly: true,
+        secure,
+        sameSite: "Lax",
+        maxAge: 0,
+      })
+    )
+    headers.set("location", "/login")
+    return new Response(null, { status: 302, headers })
+  }
+
+  app["/logout"] = {
+    GET: logoutAndRedirect,
+    POST: logoutAndRedirect,
+    DELETE: logoutAndRedirect,
   }
 }

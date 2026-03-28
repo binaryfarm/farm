@@ -2,8 +2,9 @@ import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { ensureOperator } from "../auth/session"
-import { json, unauthorized } from "../http/response"
+
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
 type CatalogMetadata = {
   name: string | null
@@ -94,28 +95,28 @@ export function registerCatalogRoutes(app: RouteMap, _ctx: AppContext) {
   app["/api/catalog"] = {
     GET: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const catalog = await listCatalogMetadata()
-      return json({ catalog })
+      return Response.json({ catalog })
     },
   }
 
   app["/api/catalog/:name"] = {
     GET: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const name = request.params.name?.trim() || ""
       if (!safeCatalogName.test(name)) {
-        return json({ ok: false, error: "Invalid catalog name" }, { status: 400 })
+        return Response.json({ ok: false, error: "Invalid catalog name" }, { status: 400 })
       }
 
       const file = Bun.file(join(catalogDir, `${name}`))
       if (!(await file.exists())) {
-        return json({ ok: false, error: "Catalog entry not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Catalog entry not found" }, { status: 404 })
       }
 
       return new Response(file, {

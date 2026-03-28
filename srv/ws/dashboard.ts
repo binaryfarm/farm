@@ -1,5 +1,4 @@
 import { ensureOperator } from "../auth/session"
-import { json, unauthorized } from "../http/response"
 import { hostSnapshot } from "../runtime/state"
 import type { HostRuntimeMap, SocketData } from "../routes/types"
 
@@ -23,14 +22,14 @@ export function handleDashboardUpgrade(
   server: Bun.Server<SocketData>
 ) {
   if (!ensureOperator(request)) {
-    return unauthorized()
+    return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 })
   }
 
   if (server.upgrade(request, { data: { kind: "dashboard" } })) {
     return new Response(null)
   }
 
-  return json(
+  return Response.json(
     { ok: false, error: "Unable to upgrade dashboard websocket" },
     { status: 400 }
   )
@@ -45,4 +44,4 @@ export function handleDashboardOpen(
   socket.send(snapshotPayload(hostRuntime, localHostId))
 }
 
-export function handleDashboardMessage() {}
+export function handleDashboardMessage() { }

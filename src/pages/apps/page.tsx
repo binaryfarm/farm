@@ -252,11 +252,11 @@ export function AppsPage() {
       kind === "restart"
         ? { kind: "containers.restart", id: containerId, timeoutSeconds: 10 }
         : {
-            kind: "containers.remove",
-            id: containerId,
-            force: true,
-            volumes: false,
-          }
+          kind: "containers.remove",
+          id: containerId,
+          force: true,
+          volumes: false,
+        }
 
     setBusyAction(kind)
     setResult(null)
@@ -1025,32 +1025,6 @@ function AppsContent({
               placeholder="Search apps, images, domains, ports, storage"
               className="sm:max-w-sm"
             />
-            <Select value={hostFilter} onValueChange={setHostFilter}>
-              <SelectTrigger className="sm:max-w-52">
-                <SelectValue placeholder="All hosts" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">All hosts</SelectItem>
-                {data.hostOptions.map((host) => (
-                  <SelectItem key={host.id} value={host.id}>
-                    {host.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={stateFilter} onValueChange={setStateFilter}>
-              <SelectTrigger className="sm:max-w-52">
-                <SelectValue placeholder="All states" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">All states</SelectItem>
-                <SelectItem value="running">Desired: running</SelectItem>
-                <SelectItem value="stopped">Desired: stopped</SelectItem>
-                <SelectItem value="deployed">Deploy: deployed</SelectItem>
-                <SelectItem value="failed">Deploy: failed</SelectItem>
-                <SelectItem value="pending">Deploy: pending</SelectItem>
-              </SelectContent>
-            </Select>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

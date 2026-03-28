@@ -12,9 +12,9 @@ import {
 import { ensureOperator, operatorUsername } from "../auth/session"
 import { emailMatchesOrgDomain, getOrgEmailDomain, normalizeOperatorEmail } from "../auth/config"
 import { hashSecret } from "../security"
-import { forbidden, json, unauthorized } from "../http/response"
 import { runnerSnapshot } from "../runtime/state"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 
 function validatePassword(password: string) {
   return password.trim().length >= 10
@@ -23,27 +23,27 @@ function validatePassword(password: string) {
 export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/runners"] = (request: Request) => {
     if (!ensureOperator(request)) {
-      return unauthorized()
+      return UNAUTHORIZED()
     }
 
-    return json({ runners: runnerSnapshot(ctx.hostRuntime, ctx.localHostId) })
+    return Response.json({ runners: runnerSnapshot(ctx.hostRuntime, ctx.localHostId) })
   }
 
   app["/api/operators"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
-      return json({ operators: listOperators() })
+      return Response.json({ operators: listOperators() })
     },
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden("Admin access required")
+        return FORBIDDEN("Admin access required")
       }
 
       try {
@@ -60,21 +60,21 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
         const orgEmailDomain = getOrgEmailDomain()
 
         if (!username || !email || !password) {
-          return json(
+          return Response.json(
             { ok: false, error: "username, email, and password are required" },
             { status: 400 }
           )
         }
 
         if (!orgEmailDomain) {
-          return json(
+          return Response.json(
             { ok: false, error: "Configure the org email domain first" },
             { status: 400 }
           )
         }
 
         if (!emailMatchesOrgDomain(email)) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error: `Operator email must match @${orgEmailDomain}`,
@@ -84,7 +84,7 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
         }
 
         if (!validatePassword(password)) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error: "Password must be at least 10 characters long",
@@ -112,9 +112,9 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           createdBy: operatorUsername(request),
         })
 
-        return json({ ok: true, operator })
+        return Response.json({ ok: true, operator })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -129,16 +129,16 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/operators/:id/password"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden("Admin access required")
+        return FORBIDDEN("Admin access required")
       }
 
       const existing = getOperatorById(request.params.id)
       if (!existing) {
-        return json({ ok: false, error: "Operator not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Operator not found" }, { status: 404 })
       }
 
       try {
@@ -150,7 +150,7 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
         const mustChangePassword = body.mustChangePassword !== false
 
         if (!validatePassword(password)) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error: "Password must be at least 10 characters long",
@@ -174,9 +174,9 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           mustChangePassword,
         })
 
-        return json({ ok: true, operator })
+        return Response.json({ ok: true, operator })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -190,12 +190,12 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/activity"] = (request: Request) => {
     if (!ensureOperator(request)) {
-      return unauthorized()
+      return UNAUTHORIZED()
     }
 
     const url = new URL(request.url)
     const limit = Number(url.searchParams.get("limit") || 100)
-    return json({
+    return Response.json({
       activity: listActivity(
         Number.isFinite(limit) ? Math.max(1, Math.min(limit, 500)) : 100
       ),

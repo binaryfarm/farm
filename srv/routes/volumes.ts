@@ -1,18 +1,19 @@
 import { getHost, recordActivity } from "../db/db"
 import { docker } from "../docker"
 import { ensureOperator } from "../auth/session"
-import { json, unauthorized } from "../http/response"
+
 import { flattenRuntimeVolumes } from "../runtime/state"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
 export function registerVolumesRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/volumes"] = (request: Request) => {
     if (!ensureOperator(request)) {
-      return unauthorized()
+      return UNAUTHORIZED()
     }
 
     const volumes = flattenRuntimeVolumes(ctx.hostRuntime, ctx.localHostId)
-    return json({
+    return Response.json({
       volumes,
       summary: {
         total: volumes.length,
@@ -28,13 +29,13 @@ export function registerVolumesRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/volumes/:hostId"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const volumes = flattenRuntimeVolumes(ctx.hostRuntime, ctx.localHostId).filter(
         (volume) => volume.hostId === request.params.hostId
       )
-      return json({
+      return Response.json({
         hostId: request.params.hostId,
         volumes,
         summary: {
@@ -50,7 +51,7 @@ export function registerVolumesRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/volumes/remove"] = {
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -62,7 +63,7 @@ export function registerVolumesRoutes(app: RouteMap, ctx: AppContext) {
         const hostId = body.hostId?.trim() || ""
         const name = body.name?.trim() || ""
         if (!hostId || !name) {
-          return json(
+          return Response.json(
             { ok: false, error: "Missing hostId or name" },
             { status: 400 }
           )
@@ -70,7 +71,7 @@ export function registerVolumesRoutes(app: RouteMap, ctx: AppContext) {
 
         const host = getHost(hostId)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const result = await ctx.dispatchCommand(
@@ -78,9 +79,9 @@ export function registerVolumesRoutes(app: RouteMap, ctx: AppContext) {
           docker.volumes.remove(name, Boolean(body.force))
         )
         recordActivity("volume.removed", { name, force: Boolean(body.force) }, hostId)
-        return json({ ok: true, host, result })
+        return Response.json({ ok: true, host, result })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto"
 
 import { ensureOperator } from "../auth/session"
 import { getControlPlaneState, recordActivity } from "../db/db"
-import { forbidden, unauthorized } from "../http/response"
 import { verifyOperatorCredentials } from "../security"
 import type { AppContext, RouteMap } from "../routes/types"
 import {
@@ -38,6 +37,7 @@ import {
   putManifestBody,
   readUploadState,
 } from "./storage"
+import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 
 const REGISTRY_API_VERSION = "registry/2.0"
 const DEFAULT_MANIFEST_MEDIA_TYPE = "application/vnd.oci.image.manifest.v1+json"
@@ -95,7 +95,7 @@ function registryError(
 }
 
 function registryAuthChallenge() {
-  const response = unauthorized("Registry authentication required")
+  const response = UNAUTHORIZED("Registry authentication required")
   response.headers.set("WWW-Authenticate", 'Basic realm="Binary Farm Registry"')
   response.headers.set("Docker-Distribution-API-Version", REGISTRY_API_VERSION)
   return response
@@ -153,7 +153,7 @@ function requireRegistryAuth(
   }
 
   if (needsWrite && auth.role !== "admin") {
-    return forbidden("Registry write access requires admin role")
+    return FORBIDDEN("Registry write access requires admin role")
   }
 
   return auth
@@ -710,7 +710,7 @@ export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/registry/images"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const url = new URL(request.url)
@@ -723,7 +723,7 @@ export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/registry/image"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const url = new URL(request.url)
@@ -751,11 +751,11 @@ export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
     },
     DELETE: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden("Admin access required")
+        return FORBIDDEN("Admin access required")
       }
 
       const url = new URL(request.url)

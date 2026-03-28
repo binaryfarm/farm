@@ -5,9 +5,10 @@ import {
   listSecrets,
   updateSecret,
 } from "../db/db"
-import { json, unauthorized } from "../http/response"
+
 import { ensureOperator } from "../auth/session"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
 function secretResponse(secret: {
   id: string
@@ -27,16 +28,16 @@ export function registerSecretsRoutes(app: RouteMap, _ctx: AppContext) {
   app["/api/secrets"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
-      return json({
+      return Response.json({
         secrets: listSecrets().map(secretResponse),
       })
     },
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -46,19 +47,19 @@ export function registerSecretsRoutes(app: RouteMap, _ctx: AppContext) {
           value: string
         }
         if (!body.name?.trim() || body.value === undefined) {
-          return json(
+          return Response.json(
             { ok: false, error: "Missing secret name or value" },
             { status: 400 }
           )
         }
 
         const secret = createSecret(body)
-        return json({
+        return Response.json({
           ok: true,
           secret: secret ? secretResponse(secret) : null,
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -73,19 +74,19 @@ export function registerSecretsRoutes(app: RouteMap, _ctx: AppContext) {
   app["/api/secrets/:id"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const secret = getSecret(request.params.id)
       if (!secret) {
-        return json({ ok: false, error: "Secret not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Secret not found" }, { status: 404 })
       }
 
-      return json({ secret: secretResponse(secret) })
+      return Response.json({ secret: secretResponse(secret) })
     },
     PATCH: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -95,15 +96,15 @@ export function registerSecretsRoutes(app: RouteMap, _ctx: AppContext) {
         }
         const secret = updateSecret(request.params.id, body)
         if (!secret) {
-          return json({ ok: false, error: "Secret not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Secret not found" }, { status: 404 })
         }
 
-        return json({
+        return Response.json({
           ok: true,
           secret: secretResponse(secret),
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -115,15 +116,15 @@ export function registerSecretsRoutes(app: RouteMap, _ctx: AppContext) {
     },
     DELETE: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const deleted = deleteSecret(request.params.id)
       if (!deleted) {
-        return json({ ok: false, error: "Secret not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Secret not found" }, { status: 404 })
       }
 
-      return json({ ok: true })
+      return Response.json({ ok: true })
     },
   }
 }

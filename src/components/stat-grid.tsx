@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { cn } from "@/lib/utils"
 
 export type StatItem = {
   label: string
@@ -15,21 +15,22 @@ export type StatGridProps = {
 
 export function StatGrid({ items, className }: StatGridProps) {
   return (
-    <div className={className ?? "grid gap-4 sm:grid-cols-2 xl:grid-cols-3"}>
+    <div
+      className={cn(
+        "grid grid-cols-2 xl:grid-cols-3 divide-x divide-y border border-border rounded-lg overflow-hidden",
+        className
+      )}
+    >
       {items.map((item) => (
-        <Card key={item.label} className="border-border bg-card">
-          <CardHeader className="border-b border-border/60">
-            <CardTitle>{item.label}</CardTitle>
-          </CardHeader>
-          <CardContent className="pt-4">
-            <div className="text-2xl font-semibold tracking-tight">
-              {item.value}
-            </div>
-            {item.hint ? (
-              <p className="mt-1 text-xs text-muted-foreground">{item.hint}</p>
-            ) : null}
-          </CardContent>
-        </Card>
+        <div key={item.label} className="flex flex-col gap-1 px-5 py-4">
+          <span className="text-xs text-muted-foreground">{item.label}</span>
+          <div className="text-xl font-medium tracking-tight tabular-nums">
+            {item.value}
+          </div>
+          {item.hint && (
+            <div className="text-xs text-muted-foreground/70">{item.hint}</div>
+          )}
+        </div>
       ))}
     </div>
   )

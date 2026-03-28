@@ -6,19 +6,20 @@ import {
   updateManagedModel,
 } from "../db/db"
 import { ensureOperator } from "../auth/session"
-import { forbidden, json, unauthorized } from "../http/response"
+
 import {
   hostRefMap,
   inferModelsFromApps,
   toManagedModelResponse,
 } from "../runtime/state"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 
 export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/models"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
@@ -26,7 +27,7 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
         toManagedModelResponse(model, refs)
       )
       const inferredModels = inferModelsFromApps(ctx.hostRuntime, ctx.localHostId)
-      return json({
+      return Response.json({
         models,
         inferredModels,
         summary: {
@@ -43,11 +44,11 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
     },
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden("Admin access required")
+        return FORBIDDEN("Admin access required")
       }
 
       try {
@@ -62,7 +63,7 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
           source?: string | null
         }
         if (!body.name?.trim()) {
-          return json(
+          return Response.json(
             { ok: false, error: "Missing model name" },
             { status: 400 }
           )
@@ -70,12 +71,12 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
 
         const model = createManagedModel(body)
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           model: model ? toManagedModelResponse(model, refs) : null,
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -90,24 +91,24 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/models/:id"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const model = getManagedModel(request.params.id)
       if (!model) {
-        return json({ ok: false, error: "Model not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
       }
 
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      return json({ model: toManagedModelResponse(model, refs) })
+      return Response.json({ model: toManagedModelResponse(model, refs) })
     },
     PATCH: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden("Admin access required")
+        return FORBIDDEN("Admin access required")
       }
 
       try {
@@ -122,13 +123,13 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
         }
         const model = updateManagedModel(request.params.id, body)
         if (!model) {
-          return json({ ok: false, error: "Model not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
         }
 
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({ ok: true, model: toManagedModelResponse(model, refs) })
+        return Response.json({ ok: true, model: toManagedModelResponse(model, refs) })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -140,19 +141,19 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
     },
     DELETE: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden("Admin access required")
+        return FORBIDDEN("Admin access required")
       }
 
       const deleted = deleteManagedModel(request.params.id)
       if (!deleted) {
-        return json({ ok: false, error: "Model not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
       }
 
-      return json({ ok: true })
+      return Response.json({ ok: true })
     },
   }
 }

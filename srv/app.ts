@@ -7,7 +7,6 @@ import {
   readLocalRuntimeSnapshot,
 } from "./runtime/local"
 import { hostSnapshot, type HostRuntimeState } from "./runtime/state"
-import { html, json } from "./http/response"
 import { operatorRole } from "./auth/session"
 import { handleDashboardMessage, handleDashboardOpen, handleDashboardUpgrade } from "./ws/dashboard"
 import {
@@ -36,6 +35,8 @@ import type {
 import { registerVolumesRoutes } from "./routes/volumes"
 import { registerSystemRoutes } from "./routes/system"
 import { handleRegistryRequest, registerRegistryRoutes } from "./registry/registry"
+
+import appShell from "../index.html"
 
 const port = Number(process.env.PORT || 3000)
 const localHostId = process.env.BINARY_FARM_LOCAL_HOST_ID || "local"
@@ -120,7 +121,6 @@ const hostRuntime = new Map<string, HostRuntimeState>(
 const pendingCommands: PendingCommandsMap = new Map()
 let localRuntimeRefreshInFlight: Promise<void> | null = null
 
-const appShellHtml = await Bun.file("./dist/index.html").text()
 
 async function refreshLocalRuntimeState() {
   if (localRuntimeRefreshInFlight) {
@@ -263,7 +263,8 @@ function publishDashboard(event?: unknown) {
 }
 
 const routes: RouteMap = {
-  "/": () => html(appShellHtml),
+  "/": appShell,
+  "/*": appShell,
 }
 
 const ctx: AppContext = {
@@ -296,7 +297,7 @@ registerRegistryRoutes(routes, ctx)
 server = Bun.serve<SocketData>({
   port,
   development: true, // TODO: Needs to be set by env
-  routes,
+  routes: routes,
   async fetch(request, server) {
     const url = new URL(request.url)
 
@@ -316,23 +317,10 @@ server = Bun.serve<SocketData>({
     }
 
     if (url.pathname.startsWith("/api/")) {
-      return json({ ok: false, error: "Not found" }, { status: 404 })
+      return Response.json({ ok: false, error: "Not found" }, { status: 404 })
     }
 
-    if (url.pathname !== "/") {
-      const asset = Bun.file(`./dist${url.pathname}`)
-      if (await asset.exists()) {
-        return new Response(asset, {
-          headers: {
-            "cache-control": "no-store",
-            "x-content-type-options": "nosniff",
-            "cross-origin-resource-policy": "same-origin",
-          },
-        })
-      }
-    }
-
-    return html(appShellHtml)
+    return new Response("404 Not Found", { status: 404 })
   },
   websocket: {
     open(socket) {

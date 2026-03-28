@@ -9,7 +9,6 @@ import {
 } from "../db/db"
 import { ensureOperator } from "../auth/session"
 import type { DockerCommand } from "../docker"
-import { json, unauthorized } from "../http/response"
 import { hostSnapshot } from "../runtime/state"
 import {
   assertBootstrapKeyMaterial,
@@ -19,19 +18,20 @@ import {
 import { summarizeBootstrapFailure } from "../settings/snapshot"
 import { generateToken, hashSecret } from "../security"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
 export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/hosts"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
-      return json({ hosts: hostSnapshot(ctx.hostRuntime, ctx.localHostId) })
+      return Response.json({ hosts: hostSnapshot(ctx.hostRuntime, ctx.localHostId) })
     },
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -42,7 +42,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           sshKey?: string | null
         }
         if (!body.name?.trim() || !body.ip?.trim()) {
-          return json(
+          return Response.json(
             { ok: false, error: "Missing host name or ip" },
             { status: 400 }
           )
@@ -50,9 +50,9 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
 
         const host = createHost(body)
         ctx.publishDashboard({ type: "host-created", id: host?.id })
-        return json({ ok: true, host })
+        return Response.json({ ok: true, host })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to create host",
@@ -66,21 +66,21 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/hosts/:id"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const host = hostSnapshot(ctx.hostRuntime, ctx.localHostId).find(
         (entry) => entry.id === request.params.id
       )
       if (!host) {
-        return json({ ok: false, error: "Host not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
       }
 
-      return json({ host })
+      return Response.json({ host })
     },
     PATCH: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -91,13 +91,13 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         }
         const host = updateHost(request.params.id, body)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         ctx.publishDashboard({ type: "host-updated", id: host.id })
-        return json({ ok: true, host })
+        return Response.json({ ok: true, host })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to update host",
@@ -108,11 +108,11 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
     },
     DELETE: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (request.params.id === ctx.localHostId) {
-        return json(
+        return Response.json(
           { ok: false, error: "Local host cannot be deleted" },
           { status: 400 }
         )
@@ -120,25 +120,25 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
 
       const deleted = deleteHost(request.params.id)
       if (!deleted) {
-        return json({ ok: false, error: "Host not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
       }
 
       ctx.hostRuntime.delete(request.params.id)
       ctx.publishDashboard({ type: "host-deleted", id: request.params.id })
-      return json({ ok: true })
+      return Response.json({ ok: true })
     },
   }
 
   app["/api/hosts/:id/enroll"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
         const host = getHost(request.params.id)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const body = (await request.json()) as {
@@ -181,12 +181,12 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           hostId: request.params.id,
           runnerId,
         })
-        return json({
+        return Response.json({
           ok: true,
           enrollment: { hostId: request.params.id, runnerId, token },
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -203,16 +203,16 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/hosts/:id/bootstrap"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const host = getHost(request.params.id)
       if (!host) {
-        return json({ ok: false, error: "Host not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
       }
 
       if (!host.sshKey) {
-        return json(
+        return Response.json(
           { ok: false, error: "Host SSH key material is required" },
           { status: 400 }
         )
@@ -221,7 +221,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
       try {
         assertBootstrapKeyMaterial(host.sshKey)
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -244,7 +244,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         const installDir = body.installDir?.trim()
 
         if (installDir && !installDir.startsWith("/")) {
-          return json(
+          return Response.json(
             { ok: false, error: "installDir must be an absolute path" },
             { status: 400 }
           )
@@ -282,7 +282,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
             { sshUser, exitCode: result.verify.exitCode },
             host.id
           )
-          return json({ ok: true, mode, host, verify: result.verify })
+          return Response.json({ ok: true, mode, host, verify: result.verify })
         }
 
         const runnerId = body.runnerId?.trim() || `${request.params.id}-runner`
@@ -323,7 +323,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         )
 
         if (!ok) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error: summarizeBootstrapFailure(result),
@@ -333,7 +333,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        return json({
+        return Response.json({
           ok: true,
           mode,
           host,
@@ -354,7 +354,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           },
           host.id
         )
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -369,7 +369,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/hosts/:id/commands"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -378,9 +378,9 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           request.params.id,
           ctx.resolveCommandSecrets(body.command)
         )
-        return json({ ok: true, result })
+        return Response.json({ ok: true, result })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unknown error",

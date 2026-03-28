@@ -12,7 +12,7 @@ import {
 import { ensureOperator, operatorUsername } from "../auth/session"
 import { docker } from "../docker"
 import { parseManagedStackPayload } from "../http/parse"
-import { json, unauthorized } from "../http/response"
+
 import {
   buildStackDeployCommand,
   flattenRuntimeContainers,
@@ -21,6 +21,7 @@ import {
   toManagedStackResponse,
 } from "../runtime/state"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
 function stackRuntime(ctx: AppContext, stack: { hostId: string | null; name: string; id: string }) {
   return flattenRuntimeContainers(ctx.hostRuntime, ctx.localHostId).filter(
@@ -41,11 +42,11 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/stacks"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      return json({
+      return Response.json({
         stacks: listManagedStacks().map((stack) => ({
           ...toManagedStackResponse(stack, refs),
           runtime: stackRuntime(ctx, stack),
@@ -57,7 +58,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
     },
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -73,12 +74,12 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           stack: stack ? toManagedStackResponse(stack, refs) : null,
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -93,16 +94,16 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/stacks/:id"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       let stack = getManagedStack(request.params.id)
       if (!stack) {
-        return json({ ok: false, error: "Stack not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      return json({
+      return Response.json({
         stack: {
           ...toManagedStackResponse(stack, refs),
           runtime: stackRuntime(ctx, stack),
@@ -112,7 +113,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
     },
     PATCH: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
@@ -128,11 +129,11 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         if (!stack) {
-          return json({ ok: false, error: "Stack not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
         }
 
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           stack: {
             ...toManagedStackResponse(stack, refs),
@@ -141,7 +142,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
           },
         })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -153,19 +154,19 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
     },
     DELETE: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       let stack = getManagedStack(request.params.id)
       if (!stack) {
-        return json({ ok: false, error: "Stack not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
       if (stack.hostId) {
         try {
           await ctx.dispatchCommand(stack.hostId, docker.stacks.remove(stack.name))
         } catch (error) {
-          return json(
+          return Response.json(
             {
               ok: false,
               error:
@@ -177,19 +178,19 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       }
 
       deleteManagedStack(request.params.id)
-      return json({ ok: true })
+      return Response.json({ ok: true })
     },
   }
 
   app["/api/stacks/:id/deploy"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       let stack = getManagedStack(request.params.id)
       if (!stack) {
-        return json({ ok: false, error: "Stack not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
       const assignedHostId =
@@ -207,7 +208,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
 
       const hostId = stack.hostId
       if (!hostId) {
-        return json(
+        return Response.json(
           { ok: false, error: "No online host is available for deployment" },
           { status: 400 }
         )
@@ -225,7 +226,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
           lastDeployedBy: username,
         })
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           result,
           stack: deployed
@@ -243,7 +244,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
             error instanceof Error ? error.message : "Unable to deploy stack",
           lastDeployedBy: username,
         })
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
@@ -258,15 +259,15 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/stacks/:id/history"] = {
     GET: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const stack = getManagedStack(request.params.id)
       if (!stack) {
-        return json({ ok: false, error: "Stack not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
-      return json({
+      return Response.json({
         stackId: stack.id,
         history: listManagedStackHistory(stack.id),
       })
@@ -276,12 +277,12 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/stacks/:id/rollback"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       const stack = getManagedStack(request.params.id)
       if (!stack) {
-        return json({ ok: false, error: "Stack not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
       const body = (await request.json().catch(() => ({}))) as {
@@ -295,7 +296,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       )
 
       if (!restored?.hostId) {
-        return json({ ok: false, error: "Unable to restore stack" }, { status: 400 })
+        return Response.json({ ok: false, error: "Unable to restore stack" }, { status: 400 })
       }
 
       try {
@@ -309,7 +310,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
           lastDeployedBy: username,
         })
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return json({
+        return Response.json({
           ok: true,
           result,
           stack: {
@@ -325,7 +326,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
             error instanceof Error ? error.message : "Unable to roll back stack",
           lastDeployedBy: username,
         })
-        return json(
+        return Response.json(
           {
             ok: false,
             error:

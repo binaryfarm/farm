@@ -1,16 +1,17 @@
+import { UNAUTHORIZED } from "srv/auth/response"
 import { ensureOperator } from "../auth/session"
-import { json, unauthorized } from "../http/response"
+
 import { flattenRuntimeNetworks } from "../runtime/state"
 import type { AppContext, RouteMap } from "./types"
 
 export function registerNetworksRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/networks"] = (request: Request) => {
     if (!ensureOperator(request)) {
-      return unauthorized()
+      return UNAUTHORIZED()
     }
 
     const networks = flattenRuntimeNetworks(ctx.hostRuntime, ctx.localHostId)
-    return json({
+    return Response.json({
       networks,
       summary: {
         total: networks.length,

@@ -1,3 +1,4 @@
+import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 import { ensureOperator } from "../auth/session"
 import { getHost } from "../db/db"
 import {
@@ -7,7 +8,7 @@ import {
   listSwarms,
 } from "../db/swarm"
 import { docker } from "../docker"
-import { forbidden, json, unauthorized } from "../http/response"
+
 import { initDockerSwarm } from "../ssh-bootstrap"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
 
@@ -28,11 +29,11 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/swarm/init"] = {
     POST: async (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden()
+        return FORBIDDEN()
       }
 
       try {
@@ -43,7 +44,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
         }
         const hostId = body.hostId?.trim()
         if (!hostId) {
-          return json(
+          return Response.json(
             { ok: false, error: "hostId is required" },
             { status: 400 }
           )
@@ -51,7 +52,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
 
         const host = getHost(hostId)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const swarm = await initDockerSwarm(
@@ -72,9 +73,9 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         ctx.publishDashboard({ type: "swarm-created", id: record?.id ?? null })
-        return json({ ok: true, swarm: record })
+        return Response.json({ ok: true, swarm: record })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to initialize swarm",
@@ -88,63 +89,63 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/swarms"] = {
     GET: (request: Request) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
-      return json({ swarms: listSwarms() })
+      return Response.json({ swarms: listSwarms() })
     },
   }
 
   app["/api/swarm/:id"] = {
     DELETE: (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden()
+        return FORBIDDEN()
       }
 
       const deleted = deleteSwarm(request.params.id)
       if (!deleted) {
-        return json({ ok: false, error: "Swarm not found" }, { status: 404 })
+        return Response.json({ ok: false, error: "Swarm not found" }, { status: 404 })
       }
 
       ctx.publishDashboard({ type: "swarm-deleted", id: request.params.id })
-      return json({ ok: true })
+      return Response.json({ ok: true })
     },
   }
 
   app["/api/swarm/:id/join-host"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden()
+        return FORBIDDEN()
       }
 
       try {
         const swarm = getSwarm(request.params.id)
         if (!swarm) {
-          return json({ ok: false, error: "Swarm not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Swarm not found" }, { status: 404 })
         }
 
         const body = (await request.json()) as { hostId?: string }
         const hostId = body.hostId?.trim() || ""
         if (!hostId) {
-          return json({ ok: false, error: "hostId is required" }, { status: 400 })
+          return Response.json({ ok: false, error: "hostId is required" }, { status: 400 })
         }
 
         const host = getHost(hostId)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const managerAddr = swarmManagerAddr(swarm.advertiseAddr)
         if (!swarm.workerToken || !managerAddr) {
-          return json(
+          return Response.json(
             { ok: false, error: "Swarm is missing worker token or manager address" },
             { status: 400 }
           )
@@ -154,9 +155,9 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
           hostId,
           docker.swarm.join(swarm.workerToken, managerAddr)
         )
-        return json({ ok: true, swarm, host, result })
+        return Response.json({ ok: true, swarm, host, result })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to join swarm",
@@ -170,17 +171,17 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/swarm/:id/leave-host"] = {
     POST: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       if (!ctx.isAdminOperator(request)) {
-        return forbidden()
+        return FORBIDDEN()
       }
 
       try {
         const swarm = getSwarm(request.params.id)
         if (!swarm) {
-          return json({ ok: false, error: "Swarm not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Swarm not found" }, { status: 404 })
         }
 
         const body = (await request.json()) as {
@@ -189,21 +190,21 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
         }
         const hostId = body.hostId?.trim() || ""
         if (!hostId) {
-          return json({ ok: false, error: "hostId is required" }, { status: 400 })
+          return Response.json({ ok: false, error: "hostId is required" }, { status: 400 })
         }
 
         const host = getHost(hostId)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const result = await ctx.dispatchCommand(
           hostId,
           docker.swarm.leave(Boolean(body.force))
         )
-        return json({ ok: true, swarm, host, result })
+        return Response.json({ ok: true, swarm, host, result })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error: error instanceof Error ? error.message : "Unable to leave swarm",
@@ -217,30 +218,30 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/swarm/:id/host-status"] = {
     GET: async (request: RoutedRequest) => {
       if (!ensureOperator(request)) {
-        return unauthorized()
+        return UNAUTHORIZED()
       }
 
       try {
         const swarm = getSwarm(request.params.id)
         if (!swarm) {
-          return json({ ok: false, error: "Swarm not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Swarm not found" }, { status: 404 })
         }
 
         const url = new URL(request.url)
         const hostId = url.searchParams.get("hostId")?.trim() || ""
         if (!hostId) {
-          return json({ ok: false, error: "hostId is required" }, { status: 400 })
+          return Response.json({ ok: false, error: "hostId is required" }, { status: 400 })
         }
 
         const host = getHost(hostId)
         if (!host) {
-          return json({ ok: false, error: "Host not found" }, { status: 404 })
+          return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const result = await ctx.dispatchCommand(hostId, docker.swarm.status())
-        return json({ ok: true, swarm, host, result })
+        return Response.json({ ok: true, swarm, host, result })
       } catch (error) {
-        return json(
+        return Response.json(
           {
             ok: false,
             error:
