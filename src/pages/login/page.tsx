@@ -7,10 +7,22 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { fetchAuthOptions, type AuthOptionsResponse, loginOperator } from "@/lib/farm-api"
+import { useMatrixRain } from "@/hooks/use-rain-effect"
+import { useAnsiWave } from "@/hooks/use-ansi-wave"
+import { FieldSeparator } from "@/components/ui/field"
 
 type FormSubmitEvent = FormEvent<HTMLFormElement>
 
 export function LoginPage() {
+  function getRandomInt(max: number): number {
+    return Math.floor(Math.random() * max);
+  }
+  const ra = getRandomInt(2);
+  if (ra > 0) {
+    useMatrixRain("background")
+  } else {
+    useAnsiWave("background")
+  }
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [username, setUsername] = useState("admin")
@@ -43,83 +55,87 @@ export function LoginPage() {
       setLoginLoading(false)
     }
   }
-
+  const printTime = () => {
+    const d = new Date();
+    return `${d.getUTCHours()}:${d.getUTCMinutes()}Z`
+  }
   return (
     <main className="relative min-h-screen overflow-hidden bg-background text-foreground scrollbar-transparent">
-      <div className="relative grid min-h-screen lg:grid-cols-[1.15fr_0.85fr]">
-        <section className="flex items-center justify-center p-6 lg:p-10">
-          <Card className="w-full max-w-lg border-border">
-            <CardHeader className="space-y-3 border-b border-border">
-              <CardTitle className="text-xl tracking-tight">
-                Binary Farm
-              </CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Sign in with your email address.
-              </p>
-            </CardHeader>
-            <CardContent className="space-y-5 pt-6">
-              <form className="space-y-4" onSubmit={(e) => void handleLogin(e)}>
-                <div className="space-y-2">
-                  <Label htmlFor="username">Username</Label>
-                  <Input
-                    id="username"
-                    autoComplete="username"
-                    value={username}
-                    onChange={(event) => setUsername(event.target.value)}
-                    placeholder="admin"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="password">Password</Label>
-                  <Input
-                    id="password"
-                    type="password"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder="Enter your password"
-                  />
-                </div>
+      <canvas id="background" className="absolute inset-0 w-full h-full pointer-events-none" />
+      <div className="relative flex min-h-screen items-center justify-center p-6">
+        <Card className="w-full max-w-lg border-border">
+          <CardHeader className="space-y-3 border-b border-border">
+            <CardTitle className="text-xl tracking-tight">
+              Binary Farm
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Sign in with your email address.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-5 pt-6">
+            <form className="space-y-4" onSubmit={(e) => void handleLogin(e)}>
+              <div className="space-y-2">
+                <Label htmlFor="username">Username</Label>
+                <Input
+                  id="username"
+                  autoComplete="username"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  placeholder="admin"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="password">Password</Label>
+                <Input
+                  id="password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Enter your password"
+                />
+              </div>
+              <div className="p-2 m-3 space-y-2">
 
-                {loginError ? (
-                  <p className="text-sm text-destructive">{loginError}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    The first operator account is bootstrapped by the backend
-                    on first run.
-                  </p>
-                )}
+              </div>
+              {loginError ? (
+                <p className="text-sm text-destructive">{loginError}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {printTime()}
+                </p>
+              )}
 
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={loginLoading}
+              >
+                {loginLoading ? "Signing in..." : "Sign in"}
+              </Button>
+            </form>
+
+            {authOptions?.oidc.enabled ? (
+              <div className="space-y-3 border-t border-border pt-5">
+                <p className="text-xs text-muted-foreground">
+                  OIDC is enabled{authOptions.orgEmailDomain
+                    ? ` for @${authOptions.orgEmailDomain}`
+                    : ""}.
+                </p>
                 <Button
-                  type="submit"
+                  variant="outline"
                   className="w-full"
-                  disabled={loginLoading}
+                  onClick={() => {
+                    window.location.href = "/api/auth/oidc/login"
+                  }}
                 >
-                  {loginLoading ? "Signing in..." : "Sign in"}
+                  Continue to sign-in
                 </Button>
-              </form>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
 
-              {authOptions?.oidc.enabled ? (
-                <div className="space-y-3 border-t border-border pt-5">
-                  <p className="text-xs text-muted-foreground">
-                    OIDC is enabled{authOptions.orgEmailDomain
-                      ? ` for @${authOptions.orgEmailDomain}`
-                      : ""}.
-                  </p>
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => {
-                      window.location.href = "/api/auth/oidc/login"
-                    }}
-                  >
-                    Continue to sign-in
-                  </Button>
-                </div>
-              ) : null}
-            </CardContent>
-          </Card>
-        </section>
       </div>
     </main>
   )

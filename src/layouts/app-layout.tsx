@@ -11,8 +11,10 @@ import {
   resolveOperatorSession,
 } from "@/lib/farm-api"
 import { sectionById, sectionFromPathname } from "@/lib/sections"
+import { useAnsiWave } from "@/hooks/use-ansi-wave"
 
 export function AppLayout() {
+  useAnsiWave("bg-wave")
   const session = resolveOperatorSession()!
   const navigate = useNavigate()
   const location = useLocation()
@@ -26,24 +28,28 @@ export function AppLayout() {
   }
 
   return (
-    <SidebarProvider
-      style={
-        {
-          "--sidebar-width": "18rem",
-          "--sidebar-width-icon": "3.25rem",
-        } as CSSProperties
-      }
-    >
-      <AppSidebar
-        session={session}
-        onOpenManagement={() => navigate("/management")}
-        onOpenSettings={() => navigate("/settings")}
-        onLogout={() => void handleLogout()}
-      />
-      <SidebarInset>
-        <SiteHeader eyebrow={current.eyebrow} title={current.title} />
-        <Outlet />
-      </SidebarInset>
-    </SidebarProvider>
+    <>
+      <canvas id="bg-wave" className="absolute inset-0 w-full h-full pointer-events-none" />
+      <SidebarProvider
+        style={
+          {
+            "--sidebar-width": "18rem",
+            "--sidebar-width-icon": "3.25rem",
+          } as CSSProperties
+        }
+      >
+        <AppSidebar
+          session={session}
+          onOpenManagement={() => navigate("/management")}
+          onOpenSettings={() => navigate("/settings")}
+          onLogout={() => void handleLogout()}
+        />
+        <SidebarInset>
+          <SiteHeader eyebrow={current.eyebrow} title={current.title} />
+          <Outlet />
+        </SidebarInset>
+      </SidebarProvider>
+
+    </>
   )
 }
