@@ -5,8 +5,10 @@ import {
   deleteExpiredSessions,
   deleteSession,
   getOperatorAuthByUsername,
+  getOperatorTeams,
   getOperatorById,
   getSessionById,
+  getUserSilos,
   insertSession,
   listOperators,
   touchSession,
@@ -59,6 +61,8 @@ export function issueSessionToken(userId: string) {
   if (!user) {
     throw new Error("Operator not found")
   }
+  const silos = getUserSilos(user.id)
+  const teams = getOperatorTeams(user.id)
 
   const now = Date.now()
   const sessionId = randomUUID()
@@ -81,6 +85,9 @@ export function issueSessionToken(userId: string) {
       email: user.email,
       role: user.role,
       mustChangePassword: user.mustChangePassword,
+      orgId: user.orgId ?? null,
+      teams,
+      silos,
     },
   }
 }
@@ -116,6 +123,8 @@ export function verifySessionToken(token: string | null | undefined) {
     deleteSession(session.id)
     return null
   }
+  const silos = getUserSilos(user.id)
+  const teams = getOperatorTeams(user.id)
 
   const nextExpiry = Date.now() + SESSION_TTL_MS
   touchSession(session.id, Date.now(), nextExpiry)
@@ -127,6 +136,9 @@ export function verifySessionToken(token: string | null | undefined) {
       email: user.email,
       role: user.role,
       mustChangePassword: user.mustChangePassword,
+      orgId: user.orgId ?? null,
+      teams,
+      silos,
     },
     session: {
       id: session.id,

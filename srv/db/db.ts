@@ -18,7 +18,11 @@ import type {
 import type { HostRow, RunnerRow } from "./hosts"
 import type { ManagedModelRow } from "./models"
 import type { SecretRow } from "./secrets"
-import type { ManagedStackHistoryRow, ManagedStackRow } from "./stacks"
+import type {
+  ManagedStackDefinitionRow,
+  ManagedStackHistoryRow,
+  ManagedStackRow,
+} from "./stacks"
 import type { ActivityLogRow, ControlPlaneStateRow } from "./system"
 import type { OperatorListRow, OperatorRow, SessionRow } from "./users"
 import {
@@ -66,6 +70,7 @@ export type Operator = {
   id: string
   username: string
   email: string | null
+  orgId: string | null
   role: OperatorRole
   localAuthEnabled: boolean
   mustChangePassword: boolean
@@ -78,10 +83,37 @@ export type Operator = {
 export type OperatorListItem = Omit<Operator, "updatedAt" | "oidcSubject">
 export type OperatorAuthRecord = Operator & { passwordHash: string }
 
+export type OrgRow = {
+  id: string
+  name: string
+  slug: string
+  created_at: number
+  updated_at: number
+}
+
+export type SiloRow = {
+  id: string
+  org_id: string
+  name: string
+  slug: string
+  created_at: number
+  updated_at: number
+}
+
+export type TeamRow = {
+  id: string
+  org_id: string
+  name: string
+  slug: string
+  created_at: number
+  updated_at: number
+}
+
 export type ManagedApp = {
   id: string
   name: string
   hostId: string | null
+  siloId: string | null
   image: string
   command: string[]
   env: Record<string, string>
@@ -104,6 +136,7 @@ export type ManagedStack = {
   id: string
   name: string
   hostId: string | null
+  siloId: string | null
   composeYaml: string
   env: Record<string, string>
   secretEnv: SecretEnvBinding[]
@@ -228,7 +261,33 @@ const migrations = [
   "ALTER TABLE operator_users ADD COLUMN local_auth_enabled INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE operator_users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE operator_users ADD COLUMN oidc_subject TEXT",
+  "ALTER TABLE managed_apps ADD COLUMN silo_id TEXT REFERENCES silos(id)",
+  "ALTER TABLE managed_stacks ADD COLUMN silo_id TEXT REFERENCES silos(id)",
+  "ALTER TABLE operator_users ADD COLUMN org_id TEXT REFERENCES orgs(id)",
   "CREATE UNIQUE INDEX idx_operator_users_email_unique ON operator_users (email)",
+  "CREATE INDEX idx_managed_apps_silo_id ON managed_apps (silo_id)",
+  "CREATE INDEX idx_managed_stacks_silo_id ON managed_stacks (silo_id)",
+  `INSERT INTO stack_definitions (
+    stack_id,
+    deployed_compose_yaml,
+    deployed_env_json,
+    deployed_secret_env_json,
+    created_at,
+    updated_at,
+    deployed_at
+  )
+  SELECT
+    id,
+    CASE WHEN last_deployed_at IS NOT NULL THEN compose_yaml ELSE NULL END,
+    CASE WHEN last_deployed_at IS NOT NULL THEN env_json ELSE NULL END,
+    CASE WHEN last_deployed_at IS NOT NULL THEN secret_env_json ELSE NULL END,
+    created_at,
+    updated_at,
+    last_deployed_at
+  FROM managed_stacks
+  WHERE NOT EXISTS (
+    SELECT 1 FROM stack_definitions WHERE stack_definitions.stack_id = managed_stacks.id
+  )`,
 ]
 
 for (const sql of migrations) {
@@ -323,19 +382,19 @@ export function decryptValue(ciphertext: string) {
 // ── Operator prepared statements ──────────────────────────────────────────────
 
 const getOperatorByUsernameStmt = db.query<OperatorRow, [string]>(`
-  SELECT id, username, email, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
+  SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
   FROM operator_users
   WHERE username = ?
 `)
 
 const getOperatorByIdStmt = db.query<OperatorRow, [string]>(`
-  SELECT id, username, email, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
+  SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
   FROM operator_users
   WHERE id = ?
 `)
 
 const getOperatorByEmailStmt = db.query<OperatorRow, [string]>(`
-  SELECT id, username, email, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
+  SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
   FROM operator_users
   WHERE email = ?
 `)
@@ -369,9 +428,143 @@ const listOperatorsStmt = db.query<OperatorListRow, []>(`
   ORDER BY username
 `)
 
+const listOrgsStmt = db.query<OrgRow, []>(`
+  SELECT id, name, slug, created_at, updated_at
+  FROM orgs
+  ORDER BY name, id
+`)
+
+const getOrgStmt = db.query<OrgRow, [string]>(`
+  SELECT id, name, slug, created_at, updated_at
+  FROM orgs
+  WHERE id = ?
+`)
+
+const insertOrgStmt = db.query(`
+  INSERT INTO orgs (id, name, slug, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?)
+`)
+
+const listSilosStmt = db.query<SiloRow, [string]>(`
+  SELECT id, org_id, name, slug, created_at, updated_at
+  FROM silos
+  WHERE org_id = ?
+  ORDER BY name, id
+`)
+
+const getSiloStmt = db.query<SiloRow, [string]>(`
+  SELECT id, org_id, name, slug, created_at, updated_at
+  FROM silos
+  WHERE id = ?
+`)
+
+const insertSiloStmt = db.query(`
+  INSERT INTO silos (id, org_id, name, slug, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+`)
+
+const deleteSiloStmt = db.query(`
+  DELETE FROM silos
+  WHERE id = ?
+`)
+
+const listTeamsStmt = db.query<TeamRow, [string]>(`
+  SELECT id, org_id, name, slug, created_at, updated_at
+  FROM teams
+  WHERE org_id = ?
+  ORDER BY name, id
+`)
+
+const getTeamStmt = db.query<TeamRow, [string]>(`
+  SELECT id, org_id, name, slug, created_at, updated_at
+  FROM teams
+  WHERE id = ?
+`)
+
+const insertTeamStmt = db.query(`
+  INSERT INTO teams (id, org_id, name, slug, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+`)
+
+const deleteTeamStmt = db.query(`
+  DELETE FROM teams
+  WHERE id = ?
+`)
+
+const insertTeamMemberStmt = db.query(`
+  INSERT OR IGNORE INTO team_members (team_id, user_id, joined_at)
+  VALUES (?, ?, ?)
+`)
+
+const deleteTeamMemberStmt = db.query(`
+  DELETE FROM team_members
+  WHERE team_id = ? AND user_id = ?
+`)
+
+const listTeamMembersStmt = db.query<{ user_id: string }, [string]>(`
+  SELECT user_id
+  FROM team_members
+  WHERE team_id = ?
+  ORDER BY user_id
+`)
+
+const insertTeamSiloStmt = db.query(`
+  INSERT OR IGNORE INTO team_silos (team_id, silo_id, assigned_at)
+  VALUES (?, ?, ?)
+`)
+
+const deleteTeamSiloStmt = db.query(`
+  DELETE FROM team_silos
+  WHERE team_id = ? AND silo_id = ?
+`)
+
+const listTeamSilosStmt = db.query<{ silo_id: string }, [string]>(`
+  SELECT silo_id
+  FROM team_silos
+  WHERE team_id = ?
+  ORDER BY silo_id
+`)
+
+const listUserSilosStmt = db.query<
+  { id: string; name: string; slug: string },
+  [string]
+>(`
+  SELECT DISTINCT silos.id, silos.name, silos.slug
+  FROM team_members
+  INNER JOIN team_silos ON team_silos.team_id = team_members.team_id
+  INNER JOIN silos ON silos.id = team_silos.silo_id
+  WHERE team_members.user_id = ?
+  ORDER BY silos.name
+`)
+
+const getOperatorTeamsStmt = db.query<{ team_id: string }, [string]>(`
+  SELECT team_id FROM team_members WHERE user_id = ?
+`)
+
 function normalizeOperatorEmail(email: string | null | undefined) {
   const normalized = email?.trim().toLowerCase() || null
   return normalized || null
+}
+
+function nextOrgId(name: string) {
+  return `org-${name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
+}
+
+function nextSiloId(name: string) {
+  return `silo-${name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
+}
+
+function nextTeamId(name: string) {
+  return `team-${name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
 }
 
 function normalizeOperatorRole(role: string | null | undefined): OperatorRole {
@@ -383,6 +576,7 @@ function mapOperator(row: OperatorRow): Operator {
     id: row.id,
     username: row.username,
     email: row.email,
+    orgId: row.org_id,
     role: normalizeOperatorRole(row.role),
     localAuthEnabled: Boolean(row.local_auth_enabled),
     mustChangePassword: Boolean(row.must_change_password),
@@ -485,6 +679,99 @@ export function listOperators() {
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
   }))
+}
+
+// ── Org and team prepared statements ──────────────────────────────────────────
+
+export function listOrgs() {
+  return listOrgsStmt.all()
+}
+
+export function getOrg(id: string) {
+  return getOrgStmt.get(id) ?? null
+}
+
+export function createOrg(input: { name: string; slug: string }) {
+  const now = Date.now()
+  const name = input.name.trim()
+  const slug = input.slug.trim()
+  const id = nextOrgId(name)
+  insertOrgStmt.run(id, name, slug, now, now)
+  return getOrg(id) as OrgRow
+}
+
+export function listSilos(orgId: string) {
+  return listSilosStmt.all(orgId)
+}
+
+export function getSilo(id: string) {
+  return getSiloStmt.get(id) ?? null
+}
+
+export function createSilo(input: { orgId: string; name: string; slug: string }) {
+  const now = Date.now()
+  const name = input.name.trim()
+  const slug = input.slug.trim()
+  const id = nextSiloId(name)
+  insertSiloStmt.run(id, input.orgId, name, slug, now, now)
+  return getSilo(id) as SiloRow
+}
+
+export function deleteSilo(id: string) {
+  deleteSiloStmt.run(id)
+}
+
+export function listTeams(orgId: string) {
+  return listTeamsStmt.all(orgId)
+}
+
+export function getTeam(id: string) {
+  return getTeamStmt.get(id) ?? null
+}
+
+export function createTeam(input: { orgId: string; name: string; slug: string }) {
+  const now = Date.now()
+  const name = input.name.trim()
+  const slug = input.slug.trim()
+  const id = nextTeamId(name)
+  insertTeamStmt.run(id, input.orgId, name, slug, now, now)
+  return getTeam(id) as TeamRow
+}
+
+export function deleteTeam(id: string) {
+  deleteTeamStmt.run(id)
+}
+
+export function addTeamMember(teamId: string, userId: string) {
+  insertTeamMemberStmt.run(teamId, userId, Date.now())
+}
+
+export function removeTeamMember(teamId: string, userId: string) {
+  deleteTeamMemberStmt.run(teamId, userId)
+}
+
+export function listTeamMembers(teamId: string) {
+  return listTeamMembersStmt.all(teamId).map((row) => row.user_id)
+}
+
+export function assignTeamToSilo(teamId: string, siloId: string) {
+  insertTeamSiloStmt.run(teamId, siloId, Date.now())
+}
+
+export function removeTeamFromSilo(teamId: string, siloId: string) {
+  deleteTeamSiloStmt.run(teamId, siloId)
+}
+
+export function listTeamSilos(teamId: string) {
+  return listTeamSilosStmt.all(teamId).map((row) => row.silo_id)
+}
+
+export function getUserSilos(userId: string) {
+  return listUserSilosStmt.all(userId)
+}
+
+export function getOperatorTeams(userId: string) {
+  return getOperatorTeamsStmt.all(userId).map((row) => row.team_id)
 }
 
 // ── Session prepared statements ───────────────────────────────────────────────
@@ -629,8 +916,15 @@ const getSecretStmt = db.query<SecretRow, [string]>(`
 `)
 
 const listManagedAppsStmt = db.query<ManagedAppRow, []>(`
-  SELECT id, name, host_id, image, command_json, env_json, secret_env_json, ports_json, volumes_json, labels_json, stack_id, network, restart, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
+  SELECT id, name, host_id, silo_id, image, command_json, env_json, secret_env_json, ports_json, volumes_json, labels_json, stack_id, network, restart, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
   FROM managed_apps
+  ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
+`)
+
+const listManagedAppsBySilosStmt = db.query<ManagedAppRow, [string]>(`
+  SELECT id, name, host_id, silo_id, image, command_json, env_json, secret_env_json, ports_json, volumes_json, labels_json, stack_id, network, restart, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
+  FROM managed_apps
+  WHERE silo_id IN (SELECT value FROM json_each(?))
   ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
 `)
 
@@ -657,13 +951,20 @@ const deleteManagedAppStmt = db.query(`
 `)
 
 const listManagedStacksStmt = db.query<ManagedStackRow, []>(`
-  SELECT id, name, host_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
+  SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
   FROM managed_stacks
   ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
 `)
 
+const listManagedStacksBySilosStmt = db.query<ManagedStackRow, [string]>(`
+  SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
+  FROM managed_stacks
+  WHERE silo_id IN (SELECT value FROM json_each(?))
+  ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
+`)
+
 const getManagedStackStmt = db.query<ManagedStackRow, [string]>(`
-  SELECT id, name, host_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
+  SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
   FROM managed_stacks
   WHERE id = ?
 `)
@@ -682,6 +983,34 @@ const updateManagedStackStmt = db.query(`
 const deleteManagedStackStmt = db.query(`
   DELETE FROM managed_stacks
   WHERE id = ?
+`)
+
+const getManagedStackDefinitionStmt = db.query<
+  ManagedStackDefinitionRow,
+  [string]
+>(`
+  SELECT stack_id, deployed_compose_yaml, deployed_env_json, deployed_secret_env_json, created_at, updated_at, deployed_at
+  FROM stack_definitions
+  WHERE stack_id = ?
+`)
+
+const upsertManagedStackDefinitionStmt = db.query(`
+  INSERT INTO stack_definitions (
+    stack_id,
+    deployed_compose_yaml,
+    deployed_env_json,
+    deployed_secret_env_json,
+    created_at,
+    updated_at,
+    deployed_at
+  )
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(stack_id) DO UPDATE SET
+    deployed_compose_yaml = excluded.deployed_compose_yaml,
+    deployed_env_json = excluded.deployed_env_json,
+    deployed_secret_env_json = excluded.deployed_secret_env_json,
+    updated_at = excluded.updated_at,
+    deployed_at = excluded.deployed_at
 `)
 
 const listManagedModelsStmt = db.query<ManagedModelRow, []>(`
@@ -733,6 +1062,7 @@ const listManagedStackHistoryStmt = db.query<ManagedStackHistoryRow, [string]>(`
   SELECT id, stack_id, reason, snapshot_json, created_at
   FROM managed_stack_history
   WHERE stack_id = ?
+    AND reason IN ('deployed', 'rollback')
   ORDER BY created_at DESC, id DESC
 `)
 
@@ -740,6 +1070,7 @@ const getManagedStackHistoryStmt = db.query<ManagedStackHistoryRow, [number, str
   SELECT id, stack_id, reason, snapshot_json, created_at
   FROM managed_stack_history
   WHERE id = ? AND stack_id = ?
+    AND reason IN ('deployed', 'rollback')
 `)
 
 const insertManagedStackHistoryStmt = db.query(`
@@ -846,6 +1177,7 @@ function parseManagedStackHistory(row: ManagedStackHistoryRow): ManagedStackHist
       id: row.stack_id,
       name: "",
       hostId: null,
+      siloId: null,
       composeYaml: "",
       env: {},
       secretEnv: [],
@@ -856,6 +1188,15 @@ function parseManagedStackHistory(row: ManagedStackHistoryRow): ManagedStackHist
       createdAt: row.created_at,
       updatedAt: row.created_at,
     },
+  }
+}
+
+function parseManagedStackDefinition(row: ManagedStackDefinitionRow) {
+  return {
+    composeYaml: row.deployed_compose_yaml ?? "",
+    env: parseJson<Record<string, string>>(row.deployed_env_json, {}),
+    secretEnv: parseJson<SecretEnvBinding[]>(row.deployed_secret_env_json, []),
+    deployedAt: row.deployed_at,
   }
 }
 
@@ -993,6 +1334,7 @@ function mapManagedApp(row: ManagedAppRow): ManagedApp {
     id: row.id,
     name: row.name,
     hostId: normalizeHostId(row.host_id),
+    siloId: row.silo_id ?? null,
     image: row.image,
     command: parseJson<string[]>(row.command_json, []),
     env: parseJson<Record<string, string>>(row.env_json, {}),
@@ -1017,6 +1359,7 @@ function mapManagedStack(row: ManagedStackRow): ManagedStack {
     id: row.id,
     name: row.name,
     hostId: normalizeHostId(row.host_id),
+    siloId: row.silo_id ?? null,
     composeYaml: row.compose_yaml,
     env: parseJson<Record<string, string>>(row.env_json, {}),
     secretEnv: parseJson<SecretEnvBinding[]>(row.secret_env_json, []),
@@ -1299,8 +1642,25 @@ function nextManagedStackId(name: string) {
     }-${crypto.randomUUID().slice(0, 8)}`
 }
 
+function normalizeSiloIdList(
+  siloIds: Array<string | { id: string; name?: string; slug?: string }>
+) {
+  return siloIds
+    .map((entry) => (typeof entry === "string" ? entry : entry.id))
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+}
+
 export function listManagedApps() {
   return listManagedAppsStmt.all().map(mapManagedApp)
+}
+
+export function listManagedAppsBySilos(
+  siloIds: Array<string | { id: string; name?: string; slug?: string }>
+) {
+  return listManagedAppsBySilosStmt
+    .all(JSON.stringify(normalizeSiloIdList(siloIds)))
+    .map(mapManagedApp)
 }
 
 export function getManagedApp(id: string) {
@@ -1446,6 +1806,14 @@ export function listManagedStacks() {
   return listManagedStacksStmt.all().map(mapManagedStack)
 }
 
+export function listManagedStacksBySilos(
+  siloIds: Array<string | { id: string; name?: string; slug?: string }>
+) {
+  return listManagedStacksBySilosStmt
+    .all(JSON.stringify(normalizeSiloIdList(siloIds)))
+    .map(mapManagedStack)
+}
+
 export function getManagedStack(id: string) {
   const row = getManagedStackStmt.get(id)
   return row ? mapManagedStack(row) : null
@@ -1481,11 +1849,7 @@ export function createManagedStack(input: ManagedStackInput) {
     JSON.stringify({ id, name, hostId, desiredStatus }),
     now
   )
-  const stack = getManagedStack(id)
-  if (stack) {
-    pushManagedStackHistory(stack, "created")
-  }
-  return stack
+  return getManagedStack(id)
 }
 
 export function updateManagedStack(id: string, input: ManagedStackUpdateInput) {
@@ -1523,11 +1887,7 @@ export function updateManagedStack(id: string, input: ManagedStackUpdateInput) {
     JSON.stringify({ id, name, hostId, desiredStatus }),
     Date.now()
   )
-  const stack = getManagedStack(id)
-  if (stack) {
-    pushManagedStackHistory(stack, "updated")
-  }
-  return stack
+  return getManagedStack(id)
 }
 
 export function deleteManagedStack(id: string) {
@@ -1680,6 +2040,23 @@ function pushManagedStackHistory(stack: ManagedStack, reason: string) {
   )
 }
 
+function saveManagedStackDefinition(
+  stack: ManagedStack,
+  deployedAt: number | null
+) {
+  const now = Date.now()
+  const existing = getManagedStackDefinitionStmt.get(stack.id)
+  upsertManagedStackDefinitionStmt.run(
+    stack.id,
+    stack.composeYaml,
+    JSON.stringify(stack.env),
+    JSON.stringify(stack.secretEnv),
+    existing?.created_at ?? now,
+    now,
+    deployedAt
+  )
+}
+
 export function listManagedStackHistory(stackId: string) {
   return listManagedStackHistoryStmt.all(stackId).map(parseManagedStackHistory)
 }
@@ -1687,6 +2064,28 @@ export function listManagedStackHistory(stackId: string) {
 export function getManagedStackHistory(stackId: string, historyId: number) {
   const row = getManagedStackHistoryStmt.get(historyId, stackId)
   return row ? parseManagedStackHistory(row) : null
+}
+
+export function getManagedStackDefinition(stackId: string) {
+  const row = getManagedStackDefinitionStmt.get(stackId)
+  return row ? parseManagedStackDefinition(row) : null
+}
+
+export type StackDraftStatus =
+  | "never_deployed"
+  | "deployed"
+  | "draft_differs"
+  | "deploy_failed"
+
+export function computeStackDraftStatus(stack: ManagedStack): StackDraftStatus {
+  if (stack.lastDeployError) return "deploy_failed"
+  if (!stack.lastDeployedAt) return "never_deployed"
+  const definition = getManagedStackDefinition(stack.id)
+  if (!definition) return "never_deployed"
+  const differs =
+    stack.composeYaml.trim() !== (definition.composeYaml ?? "").trim() ||
+    JSON.stringify(stack.env) !== JSON.stringify(definition.env)
+  return differs ? "draft_differs" : "deployed"
 }
 
 export function markManagedAppDeployment(
@@ -1744,15 +2143,22 @@ export function markManagedAppDeployment(
 export function markManagedStackDeployment(
   id: string,
   input: {
-    lastDeployedAt: number
+    deployedAt?: number | null
     lastDeployError?: string | null
     lastDeployedBy?: string | null
+    historyReason?: "deployed" | "rollback" | null
   }
 ) {
   const existing = getManagedStack(id)
   if (!existing) {
     return null
   }
+
+  const successfulDeployment =
+    typeof input.deployedAt === "number" && !input.lastDeployError
+  const persistedDeployedAt = successfulDeployment
+    ? input.deployedAt ?? Date.now()
+    : existing.lastDeployedAt ?? null
 
   updateManagedStackStmt.run(
     existing.name,
@@ -1761,7 +2167,7 @@ export function markManagedStackDeployment(
     JSON.stringify(existing.env),
     JSON.stringify(existing.secretEnv),
     existing.desiredStatus,
-    input.lastDeployedAt,
+    persistedDeployedAt,
     input.lastDeployError ?? null,
     input.lastDeployedBy ?? existing.lastDeployedBy,
     Date.now(),
@@ -1769,8 +2175,9 @@ export function markManagedStackDeployment(
   )
 
   const updated = getManagedStack(id)
-  if (updated) {
-    pushManagedStackHistory(updated, "deployed")
+  if (updated && successfulDeployment) {
+    saveManagedStackDefinition(updated, persistedDeployedAt)
+    pushManagedStackHistory(updated, input.historyReason ?? "deployed")
   }
 
   insertActivityStmt.run(
@@ -1781,7 +2188,7 @@ export function markManagedStackDeployment(
       id,
       name: existing.name,
       hostId: existing.hostId,
-      deployedAt: input.lastDeployedAt,
+      deployedAt: successfulDeployment ? persistedDeployedAt : null,
       deployedBy: input.lastDeployedBy ?? null,
       error: input.lastDeployError ?? null,
     }),
@@ -1796,15 +2203,21 @@ export function rollbackManagedStack(
   historyId?: number,
   deployedBy?: string | null
 ) {
+  const historyEntries = listManagedStackHistory(id)
   const history = historyId
     ? getManagedStackHistory(id, historyId)
-    : listManagedStackHistory(id)[0]
+    : historyEntries[1] ?? historyEntries[0]
 
   if (!history) {
     return null
   }
 
   const snapshot = history.snapshot
+  const existing = getManagedStack(id)
+  if (!existing) {
+    return null
+  }
+
   updateManagedStackStmt.run(
     snapshot.name,
     snapshot.hostId,
@@ -1812,17 +2225,12 @@ export function rollbackManagedStack(
     JSON.stringify(snapshot.env),
     JSON.stringify(snapshot.secretEnv),
     snapshot.desiredStatus,
-    Date.now(),
+    existing.lastDeployedAt,
     null,
-    deployedBy ?? history.snapshot.lastDeployedBy,
+    deployedBy ?? existing.lastDeployedBy,
     Date.now(),
     id
   )
-
-  const updated = getManagedStack(id)
-  if (updated) {
-    pushManagedStackHistory(updated, "rollback")
-  }
 
   insertActivityStmt.run(
     snapshot.hostId,
@@ -1832,7 +2240,7 @@ export function rollbackManagedStack(
     Date.now()
   )
 
-  return updated
+  return getManagedStack(id)
 }
 
 export function resolveSecretEnv(

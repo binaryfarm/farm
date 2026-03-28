@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { redirect } from "react-router-dom"
 
 import type {
   ActivityRecord,
@@ -7,7 +8,7 @@ import type {
   HostRuntime,
   SecretRecord,
 } from "@/lib/app-types"
-import { resolveCsrfToken, resolveOperatorToken } from "@/lib/farm-api"
+import { clearOperatorSession, resolveCsrfToken, resolveOperatorToken } from "@/lib/farm-api"
 
 type AnyRecord = Record<string, unknown>
 
@@ -42,6 +43,7 @@ export type ManagedAppRecord = {
   id: string
   name: string
   hostId: string | null
+  siloId: string | null
   image: string
   command: string[]
   env: Record<string, string>
@@ -74,6 +76,7 @@ type ManagedStackRecord = {
   id: string
   name: string
   hostId: string | null
+  siloId: string | null
   composeYaml: string
   env: Record<string, string>
   secretEnv: Array<{ secretId: string; env: string }>
@@ -83,6 +86,7 @@ type ManagedStackRecord = {
   lastDeployedAt: number | null
   lastDeployedBy?: string | null
   lastDeployError: string | null
+  draftStatus?: "never_deployed" | "deployed" | "draft_differs" | "deploy_failed"
   history?: StackHistoryRow[]
   host: HostRecord | null
   runtime: HostRuntime | null
@@ -235,6 +239,7 @@ export type AppRow = {
   name: string
   managed: boolean
   hostId: string | null
+  siloId: string | null
   hostName: string
   desiredStatus: "running" | "stopped"
   image: string
@@ -442,18 +447,21 @@ export type StackRow = {
   id: string
   name: string
   hostId: string | null
+  siloId: string | null
   hostName: string
   desiredStatus: "running" | "stopped"
   serviceCount: number
   secretCount: number
   runtimeStatus: string
   deploymentState: string
+  draftStatus: "never_deployed" | "deployed" | "draft_differs" | "deploy_failed"
   lastDeployedText: string
   lastDeployedBy: string | null
   lastDeployError: string | null
   updatedText: string
   composeYaml: string
   composePreview: string
+  containers: { name: string; image: string; status: string }[]
   history: StackHistoryRow[]
 }
 
@@ -518,7 +526,35 @@ export type ManagementPageData = {
     lastLoginAt: number | null
   }>
   activity: ActivityRecord[]
+  orgs?: OrgRecord[]
+  teams?: TeamRecord[]
+  silos?: SiloRecord[]
   generatedAt: number
+}
+
+export type OrgRecord = {
+  id: string
+  name: string
+  slug: string
+  createdAt: number
+}
+
+export type SiloRecord = {
+  id: string
+  orgId: string
+  name: string
+  slug: string
+  createdAt: number
+}
+
+export type TeamRecord = {
+  id: string
+  orgId: string
+  name: string
+  slug: string
+  members: Array<{ userId: string }>
+  silos: Array<{ siloId: string }>
+  createdAt: number
 }
 
 function isManagementLabels(labels: Record<string, string>) {
@@ -831,6 +867,7 @@ async function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   })
 
   if (response.status === 401) {
+    clearOperatorSession()
     window.location.replace("/logout")
     throw redirect("/logout")
   }
@@ -919,6 +956,14 @@ async function deleteJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
 
   return (await response.json()) as T
+}
+
+function ensureMutationOk<T extends { ok?: boolean; error?: string }>(payload: T) {
+  if (payload.ok === false) {
+    throw new Error(payload.error || "Request failed")
+  }
+
+  return payload
 }
 
 async function fetchText(path: string, signal?: AbortSignal): Promise<string> {
@@ -1372,6 +1417,16 @@ export async function deployManagedStackRecord(id: string) {
   )
 }
 
+export async function saveAndDeployManagedStackRecord(
+  id: string,
+  payload: { composeYaml: string; env?: Record<string, string> }
+) {
+  return await postJson<{ ok: boolean; result?: unknown; stack?: Record<string, unknown> | null }>(
+    `/api/stacks/${id}/save-and-deploy`,
+    payload
+  )
+}
+
 export async function verifyHostBootstrap(
   hostId: string,
   input?: { sshUser?: string; installDir?: string }
@@ -1435,6 +1490,102 @@ export async function setOperatorPassword(
   return await postJson<{ ok: true; operator: ManagementPageData["operators"][number] }>(
     `/api/operators/${id}/password`,
     input
+  )
+}
+
+export async function createOrgRecord(body: { name: string; slug: string }) {
+  return ensureMutationOk(
+    await postJson<{ ok: boolean; error?: string; org?: OrgRecord }>("/api/orgs", body)
+  )
+}
+
+export async function createSiloRecord(
+  orgId: string,
+  body: { name: string; slug: string }
+) {
+  return ensureMutationOk(
+    await postJson<{ ok: boolean; error?: string; silo?: SiloRecord }>(
+      `/api/orgs/${orgId}/silos`,
+      body
+    )
+  )
+}
+
+export async function deleteSiloRecord(orgId: string, siloId: string) {
+  return ensureMutationOk(
+    await deleteJson<{ ok: boolean; error?: string }>(
+      `/api/orgs/${orgId}/silos/${siloId}`
+    )
+  )
+}
+
+export async function createTeamRecord(
+  orgId: string,
+  body: { name: string; slug: string }
+) {
+  return ensureMutationOk(
+    await postJson<{ ok: boolean; error?: string; team?: TeamRecord }>(
+      `/api/orgs/${orgId}/teams`,
+      body
+    )
+  )
+}
+
+export async function deleteTeamRecord(orgId: string, teamId: string) {
+  return ensureMutationOk(
+    await deleteJson<{ ok: boolean; error?: string }>(
+      `/api/orgs/${orgId}/teams/${teamId}`
+    )
+  )
+}
+
+export async function addTeamMemberRecord(
+  orgId: string,
+  teamId: string,
+  userId: string
+) {
+  return ensureMutationOk(
+    await postJson<{ ok: boolean; error?: string }>(
+      `/api/orgs/${orgId}/teams/${teamId}/members`,
+      { userId }
+    )
+  )
+}
+
+export async function removeTeamMemberRecord(
+  orgId: string,
+  teamId: string,
+  userId: string
+) {
+  return ensureMutationOk(
+    await deleteJson<{ ok: boolean; error?: string }>(
+      `/api/orgs/${orgId}/teams/${teamId}/members/${userId}`
+    )
+  )
+}
+
+export async function assignTeamToSiloRecord(
+  orgId: string,
+  teamId: string,
+  siloId: string
+) {
+  return ensureMutationOk(
+    await postJson<{ ok: boolean; error?: string }>(
+      `/api/orgs/${orgId}/teams/${teamId}/silos`,
+      { siloId }
+    )
+  )
+}
+
+export async function removeTeamFromSiloRecord(
+  orgId: string,
+  teamId: string,
+  siloId: string
+) {
+  return ensureMutationOk(
+    await deleteJson<{ ok: boolean; error?: string }>(
+      `/api/orgs/${orgId}/teams/${teamId}/silos/${siloId}`
+    )
   )
 }
 
@@ -1697,6 +1848,7 @@ export async function loadAppsPageData(
         name: app.name,
         managed: true,
         hostId: app.hostId,
+        siloId: app.siloId,
         hostName: app.host?.name || app.hostId || "unassigned",
         desiredStatus: app.desiredStatus,
         image: app.image,
@@ -1756,6 +1908,7 @@ export async function loadAppsPageData(
       name: container.name,
       managed: false,
       hostId: container.hostId,
+      siloId: null,
       hostName: container.hostName,
       desiredStatus:
         container.state === "running" ? "running" : "stopped",
@@ -2160,6 +2313,7 @@ export async function loadStacksPageData(
         id: stack.id,
         name: stack.name,
         hostId: stack.hostId,
+        siloId: stack.siloId,
         hostName: stack.host?.name || stack.hostId || "unassigned",
         desiredStatus: stack.desiredStatus,
         serviceCount: countComposeServices(stack.composeYaml),
@@ -2173,12 +2327,18 @@ export async function loadStacksPageData(
           : stack.lastDeployedAt
             ? "deployed"
             : "pending",
+        draftStatus: stack.draftStatus ?? "never_deployed",
         lastDeployedText: formatRelativeTime(stack.lastDeployedAt),
         lastDeployedBy: stack.lastDeployedBy ?? null,
         lastDeployError: stack.lastDeployError,
         updatedText: formatRelativeTime(stack.updatedAt),
         composeYaml: stack.composeYaml,
         composePreview: stack.composeYaml.split("\n").slice(0, 8).join("\n"),
+        containers: runtimeMatches.map((container) => ({
+          name: container.name,
+          image: container.image,
+          status: container.status,
+        })),
         history: Array.isArray(stack.history)
           ? stack.history.map((entry) => ({
             id: entry.id,
@@ -2297,6 +2457,111 @@ export async function loadDashboardData(
   }
 }
 
+function normalizeMemberRecords(value: unknown) {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  return value
+    .map((entry) => {
+      if (typeof entry === "string") {
+        const userId = entry.trim()
+        return userId ? { userId } : null
+      }
+
+      if (!isRecord(entry)) {
+        return null
+      }
+
+      const userId = readString(entry, ["userId", "user_id", "id"])
+      return userId ? { userId } : null
+    })
+    .filter((entry): entry is { userId: string } => Boolean(entry))
+}
+
+function normalizeSiloAssignmentRecords(value: unknown) {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  return value
+    .map((entry) => {
+      if (typeof entry === "string") {
+        const siloId = entry.trim()
+        return siloId ? { siloId } : null
+      }
+
+      if (!isRecord(entry)) {
+        return null
+      }
+
+      const siloId = readString(entry, ["siloId", "silo_id", "id"])
+      return siloId ? { siloId } : null
+    })
+    .filter((entry): entry is { siloId: string } => Boolean(entry))
+}
+
+function normalizeOrgRecord(value: unknown): OrgRecord | null {
+  if (!isRecord(value)) {
+    return null
+  }
+
+  const id = readString(value, ["id"])
+  const name = readString(value, ["name"])
+  const slug = readString(value, ["slug"])
+  const createdAt = readNumber(value, ["createdAt", "created_at"])
+
+  if (!id || !name || !slug || createdAt === null) {
+    return null
+  }
+
+  return { id, name, slug, createdAt }
+}
+
+function normalizeSiloRecord(value: unknown): SiloRecord | null {
+  if (!isRecord(value)) {
+    return null
+  }
+
+  const id = readString(value, ["id"])
+  const orgId = readString(value, ["orgId", "org_id"])
+  const name = readString(value, ["name"])
+  const slug = readString(value, ["slug"])
+  const createdAt = readNumber(value, ["createdAt", "created_at"])
+
+  if (!id || !orgId || !name || !slug || createdAt === null) {
+    return null
+  }
+
+  return { id, orgId, name, slug, createdAt }
+}
+
+function normalizeTeamRecord(value: unknown): TeamRecord | null {
+  if (!isRecord(value)) {
+    return null
+  }
+
+  const id = readString(value, ["id"])
+  const orgId = readString(value, ["orgId", "org_id"])
+  const name = readString(value, ["name"])
+  const slug = readString(value, ["slug"])
+  const createdAt = readNumber(value, ["createdAt", "created_at"])
+
+  if (!id || !orgId || !name || !slug || createdAt === null) {
+    return null
+  }
+
+  return {
+    id,
+    orgId,
+    name,
+    slug,
+    members: normalizeMemberRecords(value.members),
+    silos: normalizeSiloAssignmentRecords(value.silos),
+    createdAt,
+  }
+}
+
 export async function loadManagementPageData(
   signal: AbortSignal
 ): Promise<ManagementPageData> {
@@ -2304,11 +2569,45 @@ export async function loadManagementPageData(
     fetchJson<{ operators: ManagementPageData["operators"] }>("/api/operators", signal),
     fetchJson<{ activity: ActivityRecord[] }>("/api/activity?limit=100", signal),
   ])
-  return {
+  const baseData: ManagementPageData = {
     operators: operatorsResponse.operators,
     activity: activityResponse.activity,
     generatedAt: Date.now(),
   }
+
+  const orgsResponse = await fetchJson<{ orgs: unknown[] }>("/api/orgs", signal).catch(
+    () => null
+  )
+
+  if (orgsResponse) {
+    const orgs = orgsResponse.orgs
+      .map(normalizeOrgRecord)
+      .filter((org): org is OrgRecord => Boolean(org))
+    const orgIds = orgs.map((org) => org.id)
+    const [teamsArrays, silosArrays] = await Promise.all([
+      Promise.all(
+        orgIds.map((id) => fetchJson<{ teams: unknown[] }>(`/api/orgs/${id}/teams`, signal))
+      ),
+      Promise.all(
+        orgIds.map((id) => fetchJson<{ silos: unknown[] }>(`/api/orgs/${id}/silos`, signal))
+      ),
+    ])
+
+    return {
+      ...baseData,
+      orgs,
+      teams: teamsArrays
+        .flatMap((response) => response.teams)
+        .map(normalizeTeamRecord)
+        .filter((team): team is TeamRecord => Boolean(team)),
+      silos: silosArrays
+        .flatMap((response) => response.silos)
+        .map(normalizeSiloRecord)
+        .filter((silo): silo is SiloRecord => Boolean(silo)),
+    }
+  }
+
+  return baseData
 }
 
 export async function loadSettingsPageData(

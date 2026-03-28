@@ -58,6 +58,9 @@ export const sections: SectionMeta[] = [
     subsections: [
       { id: "operators", label: "Operators", href: "/management" },
       { id: "activity", label: "Activity", href: "/management/activity" },
+      { id: "orgs", label: "Orgs", href: "/management/orgs" },
+      { id: "teams", label: "Teams", href: "/management/teams" },
+      { id: "silos", label: "Silos", href: "/management/silos" },
     ],
   },
   {

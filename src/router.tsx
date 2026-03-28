@@ -9,6 +9,7 @@ import {
   loadCatalogData,
   loadDashboardData,
   loadHostPageData,
+  loadManagementPageData,
 } from "@/lib/section-data"
 import { AppLayout } from "@/layouts/app-layout"
 import { AgentsPage } from "@/pages/agents/page"
@@ -219,11 +220,31 @@ export const router = createBrowserRouter([
       {
         path: "management",
         handle: { subsection: "operators" },
+        loader: ({ request }) => loadManagementPageData(request.signal),
         element: <ManagementPage />,
       },
       {
         path: "management/activity",
         handle: { subsection: "activity" },
+        loader: ({ request }) => loadManagementPageData(request.signal),
+        element: <ManagementPage />,
+      },
+      {
+        path: "management/orgs",
+        handle: { subsection: "orgs" },
+        loader: ({ request }) => loadManagementPageData(request.signal),
+        element: <ManagementPage />,
+      },
+      {
+        path: "management/teams",
+        handle: { subsection: "teams" },
+        loader: ({ request }) => loadManagementPageData(request.signal),
+        element: <ManagementPage />,
+      },
+      {
+        path: "management/silos",
+        handle: { subsection: "silos" },
+        loader: ({ request }) => loadManagementPageData(request.signal),
         element: <ManagementPage />,
       },
     ],

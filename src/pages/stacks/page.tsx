@@ -1,7 +1,8 @@
 import { RiAddLine, RiRefreshLine } from "@remixicon/react"
-import { useEffect, useMemo, useState } from "react"
+import { useContext, useEffect, useMemo, useState } from "react"
 
 import { StackDataTable } from "@/components/stack-data-row"
+import { SiloContext } from "@/layouts/app-layout"
 import { PageShell } from "@/components/page-shell"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -43,6 +44,7 @@ import {
   fetchManagedStackHistory,
   loadStacksPageData,
   rollbackManagedStackRecord,
+  saveAndDeployManagedStackRecord,
   type StacksPageData,
   type StackHistoryRow,
   updateManagedStackRecord,
@@ -60,6 +62,7 @@ type StackDraft = {
 type BusyAction = "save" | "deploy" | "toggle" | "delete" | null
 
 export function StacksPage() {
+  const { activeSilo } = useContext(SiloContext)
   const { activeSubsection, navigateSubsection } =
     useSectionRouteState("stacks")
   const resource = useSectionData(loadStacksPageData)
@@ -79,6 +82,7 @@ export function StacksPage() {
   )
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [focusedStackId, setFocusedStackId] = useState<string | null>(null)
   const [selectedStackId, setSelectedStackId] = useState<string | null>(null)
   const [draft, setDraft] = useState<StackDraft | null>(null)
   const [busyAction, setBusyAction] = useState<BusyAction>(null)
@@ -96,6 +100,7 @@ export function StacksPage() {
     const query = stackQuery.trim().toLowerCase()
 
     return (data?.stacks ?? []).filter((stack) => {
+      const matchesSilo = activeSilo ? stack.siloId === activeSilo : true
       const matchesQuery =
         !query ||
         [stack.name, stack.hostName, stack.composePreview, stack.runtimeStatus]
@@ -115,9 +120,9 @@ export function StacksPage() {
             ? !stack.hostId
             : stack.hostId === stackHostFilter
 
-      return matchesQuery && matchesStatus && matchesHost
+      return matchesSilo && matchesQuery && matchesStatus && matchesHost
     })
-  }, [data?.stacks, stackHostFilter, stackQuery, stackStatusFilter])
+  }, [activeSilo, data?.stacks, stackHostFilter, stackQuery, stackStatusFilter])
 
   useEffect(() => {
     setDialogOpen(activeSubsection === "add")
@@ -310,6 +315,59 @@ export function StacksPage() {
     }
   }
 
+  async function handleSaveAndDeploy(id: string) {
+    const stack = data?.stacks.find((entry) => entry.id === id)
+    if (!stack) return
+
+    setBusyAction("deploy")
+    try {
+      await saveAndDeployManagedStackRecord(id, {
+        composeYaml:
+          selectedStack?.id === id && draft
+            ? draft.composeYaml
+            : stack.composeYaml,
+      })
+      if (selectedStack?.id === id) {
+        setHistoryNonce((value) => value + 1)
+      }
+      resource.reload()
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : "Unable to save and deploy stack"
+      )
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleToggleStack(id: string) {
+    const stack = data?.stacks.find((entry) => entry.id === id)
+    if (!stack) return
+
+    const nextStatus = stack.desiredStatus === "running" ? "stopped" : "running"
+    setBusyAction("toggle")
+    try {
+      await updateManagedStackRecord(id, {
+        name: stack.name,
+        hostId: stack.hostId,
+        composeYaml: stack.composeYaml,
+        desiredStatus: nextStatus,
+      })
+      if (selectedStack?.id === id) {
+        setDraft((current) =>
+          current ? { ...current, desiredStatus: nextStatus } : current
+        )
+      }
+      resource.reload()
+    } catch (error) {
+      setSubmitError(
+        error instanceof Error ? error.message : "Unable to change stack state"
+      )
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   async function handleRollback(historyId?: number) {
     if (!selectedStack) return
     setBusyAction("toggle")
@@ -345,17 +403,21 @@ export function StacksPage() {
         <StacksContent
           data={data}
           visibleStacks={visibleStacks}
-          selectedStackId={selectedStackId}
+          focusedStackId={focusedStackId}
           stackQuery={stackQuery}
           stackStatusFilter={stackStatusFilter}
           stackHostFilter={stackHostFilter}
-          onOpen={(id) => setSelectedStackId(id)}
+          onOpen={(id) => setFocusedStackId(id)}
+          onSaveAndDeploy={(id) => void handleSaveAndDeploy(id)}
+          onEdit={(id) => setSelectedStackId(id)}
           onDeploy={(id) => void handleDeployStack(id)}
+          onToggle={(id) => void handleToggleStack(id)}
           onDelete={(id) => setDeleteTargetId(id)}
           onQueryChange={setStackQuery}
           onStatusFilterChange={setStackStatusFilter}
           onHostFilterChange={setStackHostFilter}
           onCreateClick={() => navigateSubsection("/stacks/add")}
+          activeSilo={activeSilo}
         />
       ) : null}
       {data && activeSubsection === "history" ? (
@@ -740,36 +802,44 @@ export function StacksPage() {
 function StacksContent({
   data,
   visibleStacks,
-  selectedStackId,
+  focusedStackId,
   stackQuery,
   stackStatusFilter,
   stackHostFilter,
   onOpen,
+  onSaveAndDeploy,
+  onEdit,
   onDeploy,
+  onToggle,
   onDelete,
   onQueryChange,
   onStatusFilterChange,
   onHostFilterChange,
   onCreateClick,
+  activeSilo,
 
 }: {
   data: StacksPageData
   visibleStacks: StacksPageData["stacks"]
-  selectedStackId: string | null
+  focusedStackId: string | null
   stackQuery: string
   stackStatusFilter: "all" | "running" | "stopped"
   stackHostFilter: string
   onOpen: (id: string | null) => void
+  onSaveAndDeploy: (id: string) => void
+  onEdit: (id: string) => void
   onDeploy: (id: string) => void
+  onToggle: (id: string) => void
   onDelete: (id: string) => void
   onQueryChange: (value: string) => void
   onStatusFilterChange: (value: "all" | "running" | "stopped") => void
   onHostFilterChange: (value: string) => void
   onCreateClick: () => void
+  activeSilo: string | null
 
 }) {
-  const selectedStack =
-    data.stacks.find((stack) => stack.id === selectedStackId) ?? null
+  const focusedStack =
+    data.stacks.find((stack) => stack.id === focusedStackId) ?? null
 
   return (
     <div className="flex flex-col gap-4">
@@ -830,7 +900,7 @@ function StacksContent({
           <div className="flex items-center border-b border-border px-4 py-3">
             <div className="flex-1 text-xs text-muted-foreground">
               Showing {visibleStacks.length} of {data.stacks.length} stacks
-              {selectedStack ? ` • focused on ${selectedStack.name}` : ""}
+              {focusedStack ? ` • focused on ${focusedStack.name}` : ""}
             </div>
             <Button
               variant="outline"
@@ -842,11 +912,24 @@ function StacksContent({
               New stack
             </Button>
           </div>
-          <StackDataTable
-            stacks={visibleStacks}
-            focusedId={selectedStackId}
-            callbacks={{ onOpen, onDeploy, onDelete }}
-          />
+          {activeSilo && visibleStacks.length === 0 ? (
+            <div className="px-6 py-8 text-sm text-muted-foreground">
+              No stacks in this silo.
+            </div>
+          ) : (
+            <StackDataTable
+              stacks={visibleStacks}
+              focusedId={focusedStackId}
+              callbacks={{
+                onOpen,
+                onSaveAndDeploy,
+                onEdit,
+                onDeploy,
+                onToggle,
+                onDelete,
+              }}
+            />
+          )}
         </div>
       </div>
     </div>

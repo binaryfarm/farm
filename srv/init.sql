@@ -197,3 +197,60 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_users_email_unique ON operator_us
 CREATE INDEX IF NOT EXISTS idx_registry_manifests_repository_updated_at ON registry_manifests (repository, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_registry_manifest_blobs_blob_digest ON registry_manifest_blobs (blob_digest);
 CREATE INDEX IF NOT EXISTS idx_registry_tags_repository_updated_at ON registry_tags (repository, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS orgs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE TABLE IF NOT EXISTS silos (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  UNIQUE (org_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS teams (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  UNIQUE (org_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES operator_users(id) ON DELETE CASCADE,
+  joined_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY (team_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS team_silos (
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  silo_id TEXT NOT NULL REFERENCES silos(id) ON DELETE CASCADE,
+  assigned_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY (team_id, silo_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_silos_org_id ON silos (org_id);
+CREATE INDEX IF NOT EXISTS idx_teams_org_id ON teams (org_id);
+CREATE INDEX IF NOT EXISTS idx_team_members_user_id ON team_members (user_id);
+CREATE INDEX IF NOT EXISTS idx_team_silos_silo_id ON team_silos (silo_id);
+
+CREATE TABLE IF NOT EXISTS stack_definitions (
+  stack_id TEXT PRIMARY KEY REFERENCES managed_stacks(id) ON DELETE CASCADE,
+  deployed_compose_yaml TEXT,
+  deployed_env_json TEXT,
+  deployed_secret_env_json TEXT,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  deployed_at INTEGER
+);

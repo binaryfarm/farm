@@ -1,5 +1,8 @@
 import {
+  RiEditLine,
   RiMoreLine,
+  RiPlayCircleLine,
+  RiStopCircleLine,
   RiPlayLine,
   RiPauseLine,
   RiRestartLine,
@@ -19,14 +22,24 @@ import type { StackRow } from "@/lib/section-data"
 // ─── State pill ──────────────────────────────────────────────────────────────
 
 function StatePill({ stack }: { stack: StackRow }) {
-  if (stack.deploymentState === "failed") {
+  if (stack.draftStatus === "deploy_failed") {
     return (
       <Badge variant="destructive" className="rounded-none px-1.5 py-0 text-xs">
         failed
       </Badge>
     )
   }
-  if (stack.deploymentState === "deployed") {
+  if (stack.draftStatus === "draft_differs") {
+    return (
+      <Badge
+        variant="outline"
+        className="rounded-none border-amber-500 px-1.5 py-0 text-xs text-amber-500"
+      >
+        unsaved
+      </Badge>
+    )
+  }
+  if (stack.draftStatus === "deployed") {
     return (
       <Badge className="rounded-none bg-emerald-600 px-1.5 py-0 text-xs text-white hover:bg-emerald-600">
         deployed
@@ -34,8 +47,11 @@ function StatePill({ stack }: { stack: StackRow }) {
     )
   }
   return (
-    <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs capitalize">
-      {stack.deploymentState || "pending"}
+    <Badge
+      variant="outline"
+      className="rounded-none border-muted-foreground/40 px-1.5 py-0 text-xs text-muted-foreground"
+    >
+      pending
     </Badge>
   )
 }
@@ -53,7 +69,10 @@ function stackSwatchColor(stack: StackRow): string {
 
 export type StackRowCallbacks = {
   onOpen: (id: string) => void
+  onSaveAndDeploy: (id: string) => void
   onDeploy: (id: string) => void
+  onToggle: (id: string) => void
+  onEdit: (id: string) => void
   onDelete: (id: string) => void
 }
 
@@ -68,118 +87,210 @@ export function StackDataRow({
 }) {
   const canPlay = stack.desiredStatus === "stopped"
   const canPause = stack.desiredStatus === "running"
+  const actionLabel = stack.desiredStatus === "running" ? "Stop" : "Start"
+  const hasObservedContainers = stack.containers.length > 0
 
   return (
-    <tr
-      className={`group cursor-pointer border-b border-border transition-colors hover:bg-muted/30 ${focused ? "bg-accent/40" : ""}`}
-      onClick={(e) => { e.stopPropagation(); callbacks.onOpen(stack.id) }}
-    >
-      {/* Swatch */}
-      <td className="w-1 p-0">
-        <div
-          className="h-full min-h-[2.75rem] w-1 transition-colors"
-          style={{ backgroundColor: stackSwatchColor(stack) }}
-        />
-      </td>
+    <>
+      <tr
+        className={`group cursor-pointer border-b border-border transition-colors hover:bg-muted/30 ${focused ? "bg-accent/40" : ""}`}
+        onClick={(e) => { e.stopPropagation(); callbacks.onOpen(stack.id) }}
+      >
+        {/* Swatch */}
+        <td className="w-1 p-0">
+          <div
+            className="h-full min-h-[2.75rem] w-1 transition-colors"
+            style={{ backgroundColor: stackSwatchColor(stack) }}
+          />
+        </td>
 
-      {/* Identity */}
-      <td className="py-2 pl-3 pr-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-sm font-medium text-foreground">{stack.name}</span>
-          <StatePill stack={stack} />
-          <span className="text-xs text-muted-foreground">{stack.hostName || "unassigned"}</span>
-          {stack.serviceCount > 0 ? (
-            <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs">
-              {stack.serviceCount} svc
-            </Badge>
-          ) : null}
-          {stack.lastDeployedBy ? (
-            <span className="text-xs text-muted-foreground/60">by {stack.lastDeployedBy}</span>
-          ) : null}
-        </div>
-        {stack.composePreview ? (
-          <div className="mt-0.5 max-w-md truncate font-mono text-[11px] text-muted-foreground">
-            {stack.composePreview}
+        {/* Identity */}
+        <td className="py-2 pl-3 pr-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-medium text-foreground">{stack.name}</span>
+            <StatePill stack={stack} />
+            <span className="text-xs text-muted-foreground">{stack.hostName || "unassigned"}</span>
+            {stack.serviceCount > 0 ? (
+              <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs">
+                {stack.serviceCount} svc
+              </Badge>
+            ) : null}
+            {stack.lastDeployedBy ? (
+              <span className="text-xs text-muted-foreground/60">by {stack.lastDeployedBy}</span>
+            ) : null}
           </div>
-        ) : null}
-      </td>
+          {stack.composePreview ? (
+            <div className="mt-0.5 max-w-md truncate font-mono text-[11px] text-muted-foreground">
+              {stack.composePreview}
+            </div>
+          ) : null}
+        </td>
 
-      {/* Runtime status */}
-      <td className="py-2 pr-4 text-[11px] text-muted-foreground">
-        <div className="capitalize">{stack.desiredStatus}</div>
-        {stack.runtimeStatus ? (
-          <div className="text-muted-foreground/60">{stack.runtimeStatus}</div>
-        ) : null}
-        <div className="text-muted-foreground/60">{stack.updatedText}</div>
-      </td>
+        {/* Runtime status */}
+        <td className="py-2 pr-4 text-[11px] text-muted-foreground">
+          <div className="capitalize">{stack.desiredStatus}</div>
+          {stack.runtimeStatus ? (
+            <div className="text-muted-foreground/60">{stack.runtimeStatus}</div>
+          ) : null}
+          <div className="text-muted-foreground/60">{stack.updatedText}</div>
+        </td>
 
-      {/* Actions */}
-      <td className="w-28 py-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-end gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
-            disabled={!canPlay}
-            title="Deploy / start"
-            onClick={() => callbacks.onDeploy(stack.id)}
-          >
-            <RiPlayLine className="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
-            disabled={!canPause}
-            title="Deploy (re-apply)"
-            onClick={() => callbacks.onDeploy(stack.id)}
-          >
-            <RiPauseLine className="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 rounded-none text-muted-foreground hover:text-foreground"
-            title="Redeploy"
-            onClick={() => callbacks.onDeploy(stack.id)}
-          >
-            <RiRestartLine className="size-3.5" />
-          </Button>
+        {/* Actions */}
+        <td className="w-28 py-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-end gap-0.5">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
+              disabled={!canPlay}
+              title="Deploy / start"
+              onClick={() => callbacks.onDeploy(stack.id)}
+            >
+              <RiPlayLine className="size-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
+              disabled={!canPause}
+              title="Deploy (re-apply)"
+              onClick={() => callbacks.onDeploy(stack.id)}
+            >
+              <RiPauseLine className="size-3.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 rounded-none text-muted-foreground hover:text-foreground"
+              title="Redeploy"
+              onClick={() => callbacks.onDeploy(stack.id)}
+            >
+              <RiRestartLine className="size-3.5" />
+            </Button>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 rounded-none text-muted-foreground hover:text-foreground"
-              >
-                <RiMoreLine className="size-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44 rounded-none">
-              <DropdownMenuItem onClick={() => callbacks.onOpen(stack.id)}>
-                Details
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => callbacks.onDeploy(stack.id)}>
-                Deploy
-              </DropdownMenuItem>
-              {stack.lastDeployedBy ? (
-                <DropdownMenuItem disabled className="text-xs text-muted-foreground">
-                  by: {stack.lastDeployedBy}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 rounded-none text-muted-foreground hover:text-foreground"
+                >
+                  <RiMoreLine className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44 rounded-none">
+                <DropdownMenuItem onClick={() => callbacks.onEdit(stack.id)}>
+                  Details
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => callbacks.onDeploy(stack.id)}>
+                  Deploy
+                </DropdownMenuItem>
+                {stack.lastDeployedBy ? (
+                  <DropdownMenuItem disabled className="text-xs text-muted-foreground">
+                    by: {stack.lastDeployedBy}
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onClick={() => callbacks.onDelete(stack.id)}
+                >
+                  Delete stack
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </td>
+      </tr>
+      {focused ? (
+        <tr className="border-b border-border bg-muted/20">
+          <td />
+          <td colSpan={3} className="px-3 pb-3 pt-1">
+            <div className="space-y-3">
+              <div className="space-y-1">
+                {hasObservedContainers ? (
+                  stack.containers.map((container) => {
+                    const statusText = container.status.toLowerCase()
+                    const isRunning =
+                      statusText.includes("up") ||
+                      statusText.includes("running") ||
+                      statusText.includes("healthy")
+
+                    return (
+                      <div
+                        key={`${stack.id}:${container.name}:${container.image}`}
+                        className="flex items-center gap-2 text-xs"
+                      >
+                        <span
+                          className={`size-1.5 rounded-full ${isRunning ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+                        />
+                        <span className="text-foreground">{container.name}</span>
+                        <span className="font-mono text-muted-foreground">
+                          {container.image}
+                        </span>
+                      </div>
+                    )
+                  })
+                ) : stack.deploymentState === "deployed" ? (
+                  <div className="text-xs text-muted-foreground">
+                    No containers observed.
+                  </div>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {stack.draftStatus === "draft_differs" ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 rounded-none px-2 text-xs"
+                    onClick={() => callbacks.onSaveAndDeploy(stack.id)}
+                  >
+                    <RiRestartLine className="size-3.5" />
+                    Save & Deploy
+                  </Button>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 rounded-none px-2 text-xs"
+                  onClick={() => callbacks.onDeploy(stack.id)}
+                >
+                  <RiPlayCircleLine className="size-3.5" />
+                  Deploy
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 rounded-none px-2 text-xs"
+                  onClick={() => callbacks.onToggle(stack.id)}
+                >
+                  {stack.desiredStatus === "running" ? (
+                    <RiStopCircleLine className="size-3.5" />
+                  ) : (
+                    <RiPlayCircleLine className="size-3.5" />
+                  )}
+                  {actionLabel}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 rounded-none px-2 text-xs"
+                  onClick={() => callbacks.onEdit(stack.id)}
+                >
+                  <RiEditLine className="size-3.5" />
+                  Edit
+                </Button>
+              </div>
+              {stack.lastDeployError ? (
+                <div className="text-xs text-destructive">
+                  {stack.lastDeployError}
+                </div>
               ) : null}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onClick={() => callbacks.onDelete(stack.id)}
-              >
-                Delete stack
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </td>
-    </tr>
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </>
   )
 }
 

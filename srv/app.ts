@@ -21,6 +21,7 @@ import { registerHostsRoutes } from "./routes/hosts"
 import { registerImagesRoutes } from "./routes/images"
 import { registerModelsRoutes } from "./routes/models"
 import { registerNetworksRoutes } from "./routes/networks"
+import { registerOrgsRoutes } from "./routes/orgs"
 import { registerOperatorsRoutes } from "./routes/operators"
 import { registerSecretsRoutes } from "./routes/secrets"
 import { registerSettingsRoutes } from "./routes/settings"
@@ -289,6 +290,7 @@ registerModelsRoutes(routes, ctx)
 registerImagesRoutes(routes, ctx)
 registerVolumesRoutes(routes, ctx)
 registerNetworksRoutes(routes, ctx)
+registerOrgsRoutes(routes, ctx)
 registerSettingsRoutes(routes, ctx)
 registerOperatorsRoutes(routes, ctx)
 registerSystemRoutes(routes, ctx)

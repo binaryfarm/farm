@@ -3,6 +3,7 @@ import {
   deleteManagedApp,
   getManagedApp,
   listManagedApps,
+  listManagedAppsBySilos,
   listManagedAppsSummary,
   markManagedAppDeployment,
   updateManagedApp,
@@ -17,7 +18,7 @@ import {
   selectBestFitHost,
   toManagedAppResponse,
 } from "../runtime/state"
-import { ensureOperator, operatorUsername } from "../auth/session"
+import { ensureOperator, operatorContext, operatorUsername } from "../auth/session"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
 import { UNAUTHORIZED } from "srv/auth/response"
 
@@ -28,9 +29,16 @@ export function registerAppsRoutes(app: RouteMap, ctx: AppContext) {
         return UNAUTHORIZED()
       }
 
+      const auth = operatorContext(request)
+      const isAdmin = auth?.user.role === "admin"
+      const silos = auth?.user.silos ?? []
+      const apps = isAdmin || silos.length === 0
+        ? listManagedApps()
+        : listManagedAppsBySilos(silos)
+
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
       return Response.json({
-        apps: listManagedApps().map((managedApp) => ({
+        apps: apps.map((managedApp) => ({
           ...toManagedAppResponse(managedApp, refs),
           runtime: findManagedAppContainers(
             ctx.hostRuntime,

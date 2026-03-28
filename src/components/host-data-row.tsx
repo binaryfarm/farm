@@ -182,14 +182,12 @@ export function HostDataTable({
   enrollingId,
   snapshotId,
   callbacks,
-  onClearFocus,
 }: {
   hosts: HostRuntimeRow[]
   focusedId: string | null
   enrollingId: string | null
   snapshotId: string | null
   callbacks: HostRowCallbacks
-  onClearFocus?: () => void
 }) {
   if (hosts.length === 0) {
     return (

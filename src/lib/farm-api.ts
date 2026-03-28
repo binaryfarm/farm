@@ -8,12 +8,22 @@ import type {
 } from "@/lib/farm-types"
 
 const SESSION_STORAGE_KEY = "binary-farm-operator-session"
+const ACTIVE_SILO_KEY = "bf_active_silo"
+
+export type OperatorSilo = {
+  id: string
+  name: string
+  slug: string
+}
 
 export type OperatorSession = {
   username: string
   email?: string | null
   role?: "admin" | "operator" | null
   mustChangePassword?: boolean
+  orgId?: string | null
+  teams?: string[]
+  silos?: OperatorSilo[]
   token?: string | null
 }
 
@@ -28,6 +38,9 @@ export type AuthLoginResponse = {
     email?: string | null
     role?: "admin" | "operator" | null
     mustChangePassword?: boolean
+    orgId?: string | null
+    teams?: string[]
+    silos?: OperatorSilo[]
   }
 }
 
@@ -83,6 +96,18 @@ function readStoredSession(value: string | null) {
     const parsed = JSON.parse(value) as Partial<OperatorSession>
     const username = parsed.username?.trim()
     const token = parsed.token?.trim() || null
+    const silos =
+      Array.isArray(parsed.silos) &&
+      parsed.silos.every(
+        (entry) =>
+          entry &&
+          typeof entry === "object" &&
+          typeof entry.id === "string" &&
+          typeof entry.name === "string" &&
+          typeof entry.slug === "string"
+      )
+        ? parsed.silos
+        : []
     if (!username) {
       return null
     }
@@ -92,6 +117,9 @@ function readStoredSession(value: string | null) {
       email: parsed.email?.trim() || null,
       role: parsed.role ?? null,
       mustChangePassword: Boolean(parsed.mustChangePassword),
+      orgId: parsed.orgId ?? null,
+      teams: Array.isArray(parsed.teams) ? parsed.teams : [],
+      silos,
       token,
     }
   } catch {
@@ -132,12 +160,33 @@ export function setOperatorSession(session: OperatorSession | null) {
         email: session.email?.trim() || null,
         role: session.role ?? null,
         mustChangePassword: Boolean(session.mustChangePassword),
+        orgId: session.orgId ?? null,
+        teams: session.teams ?? [],
+        silos: session.silos ?? [],
         token: session.token?.trim() || null,
       }
       : null
 
   sessionCache = nextSession
   writeStoredSession(nextSession)
+}
+
+export function getActiveSilo(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_SILO_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setActiveSilo(id: string | null): void {
+  try {
+    if (id) {
+      localStorage.setItem(ACTIVE_SILO_KEY, id)
+    } else {
+      localStorage.removeItem(ACTIVE_SILO_KEY)
+    }
+  } catch {}
 }
 
 export function clearOperatorSession() {
@@ -162,6 +211,9 @@ function parseAuthSession(payload: AuthLoginResponse): OperatorSession {
     role: payload.session?.role ?? payload.user?.role ?? null,
     mustChangePassword:
       payload.session?.mustChangePassword ?? payload.user?.mustChangePassword ?? false,
+    orgId: payload.session?.orgId ?? payload.user?.orgId ?? null,
+    teams: payload.session?.teams ?? payload.user?.teams ?? [],
+    silos: payload.session?.silos ?? payload.user?.silos ?? [],
     token,
   }
 }

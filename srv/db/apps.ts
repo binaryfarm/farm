@@ -2,6 +2,7 @@ export type ManagedAppRow = {
   id: string
   name: string
   host_id: string | null
+  silo_id: string | null
   image: string
   command_json: string
   env_json: string

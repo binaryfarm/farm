@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label"
 import { fetchAuthOptions, type AuthOptionsResponse, loginOperator } from "@/lib/farm-api"
 import { useMatrixRain } from "@/hooks/use-rain-effect"
 import { useAnsiWave } from "@/hooks/use-ansi-wave"
-import { FieldSeparator } from "@/components/ui/field"
 import { BootText } from "@/components/boot-text"
 import { Separator } from "@/components/ui/separator"
 

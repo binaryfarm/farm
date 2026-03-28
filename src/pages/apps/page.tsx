@@ -1,5 +1,5 @@
 import { RiAddLine, RiRefreshLine } from "@remixicon/react"
-import { useEffect, useMemo, useState } from "react"
+import { useContext, useEffect, useMemo, useState } from "react"
 
 import { PageShell } from "@/components/page-shell"
 import { StatGrid } from "@/components/stat-grid"
@@ -38,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { AppDataTable } from "@/components/app-data-row"
+import { SiloContext } from "@/layouts/app-layout"
 import {
   createManagedAppRecord,
   deleteManagedAppRecord,
@@ -965,10 +966,18 @@ function AppsContent({
   onDelete: (id: string) => void
 }) {
   const [query, setQuery] = useState("")
+  const { activeSilo } = useContext(SiloContext)
+  const siloFilteredApps = useMemo(
+    () =>
+      activeSilo
+        ? data.apps.filter((app) => app.siloId === activeSilo)
+        : data.apps,
+    [activeSilo, data.apps]
+  )
   const filteredApps = useMemo(() => {
     const needle = query.trim().toLowerCase()
 
-    return data.apps.filter((app) => {
+    return siloFilteredApps.filter((app) => {
       const matchesQuery =
         !needle ||
         [
@@ -988,7 +997,7 @@ function AppsContent({
 
       return matchesQuery
     })
-  }, [data.apps, query])
+  }, [query, siloFilteredApps])
 
   return (
     <div className="flex flex-col gap-4">
@@ -1050,18 +1059,24 @@ function AppsContent({
           </div>
         </div>
         <div className="p-0">
-          <AppDataTable
-            apps={filteredApps}
-            callbacks={{
-              onOpen,
-              onLogs,
-              onDeploy,
-              onToggle,
-              onRestart,
-              onKill,
-              onDelete,
-            }}
-          />
+          {activeSilo && filteredApps.length === 0 ? (
+            <div className="px-6 py-8 text-sm text-muted-foreground">
+              No apps in this silo.
+            </div>
+          ) : (
+            <AppDataTable
+              apps={filteredApps}
+              callbacks={{
+                onOpen,
+                onLogs,
+                onDeploy,
+                onToggle,
+                onRestart,
+                onKill,
+                onDelete,
+              }}
+            />
+          )}
         </div>
       </div>
     </div>

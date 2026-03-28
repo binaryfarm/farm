@@ -1,10 +1,13 @@
 import {
+  computeStackDraftStatus,
+  getManagedStackDefinition,
   listHosts,
   listManagedApps,
   resolveSecretEnv,
   type ManagedApp,
   type ManagedModel,
   type ManagedStack,
+  type StackDraftStatus,
 } from "../db/db"
 import { docker, type RuntimeInventory, type TelemetrySnapshot } from "../docker"
 
@@ -21,6 +24,12 @@ export type ManagedAppResponse = ManagedApp & {
 
 export type ManagedStackResponse = ManagedStack & {
   host: HostRef | null
+  draftStatus: StackDraftStatus
+  definition: {
+    composeYaml: string
+    env: Record<string, string>
+    deployedAt: number | null
+  } | null
 }
 
 export type ManagedModelResponse = ManagedModel & {
@@ -502,6 +511,8 @@ export function toManagedStackResponse(
   return {
     ...stack,
     host: stack.hostId ? (refs.get(stack.hostId) ?? null) : null,
+    draftStatus: computeStackDraftStatus(stack),
+    definition: getManagedStackDefinition(stack.id),
   }
 }
 // GR - WTF is this?

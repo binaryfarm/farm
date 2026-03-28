@@ -268,7 +268,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
               { mode, sshUser, exitCode: result.verify.exitCode },
               host.id
             )
-            return json(
+            return Response.json(
               {
                 ok: false,
                 error: result.verify.stderr || "SSH verification failed",

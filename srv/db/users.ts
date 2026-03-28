@@ -2,6 +2,7 @@ export type OperatorRow = {
   id: string
   username: string
   email: string | null
+  org_id: string | null
   password_hash: string
   role: string
   local_auth_enabled: number

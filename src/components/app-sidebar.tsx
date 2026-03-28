@@ -5,7 +5,6 @@ import {
   RiBookOpenLine,
   RiDashboardLine,
   RiFolderShield2Line,
-  RiFolderChartLine,
   RiFolderSharedLine,
   RiCpuLine,
   RiHardDriveLine,

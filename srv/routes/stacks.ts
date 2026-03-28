@@ -4,12 +4,13 @@ import {
   getManagedStack,
   listManagedStackHistory,
   listManagedStacks,
+  listManagedStacksBySilos,
   listManagedStacksSummary,
   markManagedStackDeployment,
   rollbackManagedStack,
   updateManagedStack,
 } from "../db/db"
-import { ensureOperator, operatorUsername } from "../auth/session"
+import { ensureOperator, operatorContext, operatorUsername } from "../auth/session"
 import { docker } from "../docker"
 import { parseManagedStackPayload } from "../http/parse"
 
@@ -45,9 +46,16 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         return UNAUTHORIZED()
       }
 
+      const auth = operatorContext(request)
+      const isAdmin = auth?.user.role === "admin"
+      const silos = auth?.user.silos ?? []
+      const stacks = isAdmin || silos.length === 0
+        ? listManagedStacks()
+        : listManagedStacksBySilos(silos)
+
       const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
       return Response.json({
-        stacks: listManagedStacks().map((stack) => ({
+        stacks: stacks.map((stack) => ({
           ...toManagedStackResponse(stack, refs),
           runtime: stackRuntime(ctx, stack),
           history: listManagedStackHistory(stack.id),
@@ -221,9 +229,10 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
           ctx.resolveCommandSecrets(buildStackDeployCommand(stack))
         )
         const deployed = markManagedStackDeployment(request.params.id, {
-          lastDeployedAt: Date.now(),
+          deployedAt: Date.now(),
           lastDeployError: null,
           lastDeployedBy: username,
+          historyReason: "deployed",
         })
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
@@ -239,7 +248,96 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         })
       } catch (error) {
         markManagedStackDeployment(request.params.id, {
-          lastDeployedAt: Date.now(),
+          lastDeployError:
+            error instanceof Error ? error.message : "Unable to deploy stack",
+          lastDeployedBy: username,
+        })
+        return Response.json(
+          {
+            ok: false,
+            error:
+              error instanceof Error ? error.message : "Unable to deploy stack",
+          },
+          { status: 400 }
+        )
+      }
+    },
+  }
+
+  app["/api/stacks/:id/save-and-deploy"] = {
+    POST: async (request: RoutedRequest) => {
+      if (!ensureOperator(request)) return UNAUTHORIZED()
+
+      let stack = getManagedStack(request.params.id)
+      if (!stack) {
+        return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
+      }
+
+      try {
+        const payload = parseManagedStackPayload(await request.json(), true)
+        const saved = updateManagedStack(request.params.id, {
+          composeYaml: payload.composeYaml ?? undefined,
+          env: payload.env ?? undefined,
+          secretEnv: payload.secretEnv ?? undefined,
+        })
+        if (!saved) {
+          return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
+        }
+        stack = saved
+      } catch (error) {
+        return Response.json(
+          {
+            ok: false,
+            error: error instanceof Error ? error.message : "Unable to save stack",
+          },
+          { status: 400 }
+        )
+      }
+
+      const assignedHostId =
+        stack.hostId ??
+        selectBestFitHost(ctx.hostRuntime, ctx.localHostId)?.id ??
+        null
+      if (assignedHostId && assignedHostId !== stack.hostId) {
+        const updated = updateManagedStack(request.params.id, { hostId: assignedHostId })
+        if (updated) {
+          stack = updated
+        }
+      }
+
+      if (!stack.hostId) {
+        return Response.json(
+          { ok: false, error: "No online host available" },
+          { status: 400 }
+        )
+      }
+
+      const username = operatorUsername(request)
+      try {
+        const result = await ctx.dispatchCommand(
+          stack.hostId,
+          ctx.resolveCommandSecrets(buildStackDeployCommand(stack))
+        )
+        const deployed = markManagedStackDeployment(request.params.id, {
+          deployedAt: Date.now(),
+          lastDeployError: null,
+          lastDeployedBy: username,
+          historyReason: "deployed",
+        })
+        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        return Response.json({
+          ok: true,
+          result,
+          stack: deployed
+            ? {
+              ...toManagedStackResponse(deployed, refs),
+              runtime: stackRuntime(ctx, deployed),
+              history: listManagedStackHistory(deployed.id),
+            }
+            : null,
+        })
+      } catch (error) {
+        markManagedStackDeployment(request.params.id, {
           lastDeployError:
             error instanceof Error ? error.message : "Unable to deploy stack",
           lastDeployedBy: username,
@@ -304,24 +402,26 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
           restored.hostId,
           ctx.resolveCommandSecrets(buildStackDeployCommand(restored))
         )
-        markManagedStackDeployment(restored.id, {
-          lastDeployedAt: Date.now(),
+        const deployed = markManagedStackDeployment(restored.id, {
+          deployedAt: Date.now(),
           lastDeployError: null,
           lastDeployedBy: username,
+          historyReason: "rollback",
         })
         const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
           result,
-          stack: {
-            ...toManagedStackResponse(restored, refs),
-            runtime: stackRuntime(ctx, restored),
-            history: listManagedStackHistory(restored.id),
-          },
+          stack: deployed
+            ? {
+              ...toManagedStackResponse(deployed, refs),
+              runtime: stackRuntime(ctx, deployed),
+              history: listManagedStackHistory(deployed.id),
+            }
+            : null,
         })
       } catch (error) {
         markManagedStackDeployment(restored.id, {
-          lastDeployedAt: Date.now(),
           lastDeployError:
             error instanceof Error ? error.message : "Unable to roll back stack",
           lastDeployedBy: username,
