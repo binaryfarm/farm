@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 
 import { ensureOperator } from "../auth/session"
-import { getControlPlaneState, recordActivity } from "../db/db"
+import { logActivity } from "../db/db"
+import { controlPlaneStateRepository } from "../db/system"
 import { verifyOperatorCredentials } from "../security"
 import type { AppContext, RouteMap } from "../routes/types"
 import {
@@ -124,13 +125,18 @@ function parseBasicAuth(request: Request) {
   }
 }
 
-function authenticateRegistryRequest(request: Request): RegistryAuth | null {
+async function authenticateRegistryRequest(
+  request: Request
+): Promise<RegistryAuth | null> {
   const credentials = parseBasicAuth(request)
   if (!credentials) {
     return null
   }
 
-  const user = verifyOperatorCredentials(credentials.username, credentials.password)
+  const user = await verifyOperatorCredentials(
+    credentials.username,
+    credentials.password
+  )
   if (!user) {
     return null
   }
@@ -143,11 +149,11 @@ function authenticateRegistryRequest(request: Request): RegistryAuth | null {
   }
 }
 
-function requireRegistryAuth(
+async function requireRegistryAuth(
   request: Request,
   needsWrite = false
-): RegistryAuth | Response {
-  const auth = authenticateRegistryRequest(request)
+): Promise<RegistryAuth | Response> {
+  const auth = await authenticateRegistryRequest(request)
   if (!auth) {
     return registryAuthChallenge()
   }
@@ -271,7 +277,7 @@ function parseBearerChallenge(header: string) {
 }
 
 async function fetchUpstream(path: string, init: RequestInit = {}) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   const upstreamUrl = new URL(path, settings.upstreamRegistry)
   let response = await fetch(upstreamUrl, init)
 
@@ -307,7 +313,7 @@ async function fetchUpstream(path: string, init: RequestInit = {}) {
 }
 
 async function tryCacheUpstreamManifest(repository: string, reference: string) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   if (!settings.upstreamEnabled) {
     return null
   }
@@ -345,7 +351,7 @@ async function tryCacheUpstreamManifest(repository: string, reference: string) {
 }
 
 async function tryCacheUpstreamBlob(repository: string, digest: string) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   if (!settings.upstreamEnabled) {
     return null
   }
@@ -581,7 +587,7 @@ export async function handleRegistryRequest(request: Request) {
   }
 
   const needsWrite = !["GET", "HEAD"].includes(request.method.toUpperCase())
-  const auth = requireRegistryAuth(request, needsWrite)
+  const auth = await requireRegistryAuth(request, needsWrite)
   if (auth instanceof Response) {
     return auth
   }
@@ -694,10 +700,13 @@ async function deleteRegistryReference(repository: string, reference: string) {
     deleteRegistryBlob(blob.digest)
   }
 
-  recordActivity("registry.manifest.deleted", {
-    repository,
-    reference,
-    digest: manifest.digest,
+  await logActivity({
+    eventType: "registry.manifest.deleted",
+    detail: {
+      repository,
+      reference,
+      digest: manifest.digest,
+    },
   })
 
   return new Response(null, {
@@ -708,8 +717,8 @@ async function deleteRegistryReference(repository: string, reference: string) {
 
 export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/registry/images"] = {
-    GET: (request: Request) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: Request) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -721,8 +730,8 @@ export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/registry/image"] = {
-    GET: (request: Request) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: Request) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -744,17 +753,17 @@ export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
           repository,
           reference,
           domain:
-            getControlPlaneState("registry_domain") ||
+            (await controlPlaneStateRepository.get("registry_domain")) ||
             new URL(request.url).host,
         },
       })
     },
     DELETE: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN("Admin access required")
       }
 

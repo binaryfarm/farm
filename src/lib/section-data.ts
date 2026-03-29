@@ -238,6 +238,7 @@ export type AppRow = {
   id: string
   name: string
   managed: boolean
+  managedByStack: boolean
   hostId: string | null
   siloId: string | null
   hostName: string
@@ -461,7 +462,8 @@ export type StackRow = {
   updatedText: string
   composeYaml: string
   composePreview: string
-  containers: { name: string; image: string; status: string }[]
+  apps: Array<{ id: string; name: string; image: string }>
+  containers: { id: string; name: string; image: string; status: string }[]
   history: StackHistoryRow[]
 }
 
@@ -1817,14 +1819,19 @@ export async function loadAgentsPageData(
 export async function loadAppsPageData(
   signal: AbortSignal
 ): Promise<AppsPageData> {
-  const [appsResponse, hostsResponse, secretsResponse] = await Promise.all([
+  const [appsResponse, hostsResponse, secretsResponse, stacksResponse] = await Promise.all([
     fetchJson<AppResponse>("/api/apps", signal),
     fetchJson<HostResponse>("/api/hosts", signal),
     fetchJson<SecretResponse>("/api/secrets", signal),
+    fetchJson<StackResponse>("/api/stacks", signal),
   ])
 
   const runtimeContainers = flattenRuntimeContainers(hostsResponse.hosts)
   const observedRuntimeContainerIds = new Set<string>()
+  const stacksById = new Map(stacksResponse.stacks.map((stack) => [stack.id, stack] as const))
+  const stacksByName = new Map(
+    stacksResponse.stacks.map((stack) => [stack.name, stack] as const)
+  )
   const apps = appsResponse.apps
     .filter(
       (app) =>
@@ -1847,6 +1854,7 @@ export async function loadAppsPageData(
         id: app.id,
         name: app.name,
         managed: true,
+        managedByStack: false,
         hostId: app.hostId,
         siloId: app.siloId,
         hostName: app.host?.name || app.hostId || "unassigned",
@@ -1903,34 +1911,56 @@ export async function loadAppsPageData(
         !isManagementName(container.name) &&
         !isManagementName(container.image)
     )
-    .map((container) => ({
-      id: `runtime:${container.id}`,
-      name: container.name,
-      managed: false,
-      hostId: container.hostId,
-      siloId: null,
-      hostName: container.hostName,
-      desiredStatus:
-        container.state === "running" ? "running" : "stopped",
-      image: container.image,
-      network: null,
-      restart: null,
-      stackName: "unmanaged",
-      stackId: null,
-      secrets: 0,
-      ports: container.ports,
-      volumes: container.mounts,
-      runtimeStatus: `${container.name}: ${container.state}`,
-      deploymentState: "unmanaged",
-      lastDeployedText: "runtime only",
-      lastDeployedBy: null,
-      lastDeployError: null,
-      commandPreview: "Unmanaged runtime container",
-      labels: container.labels,
-      runtimeContainerIds: [container.id],
-      runtimeContainerNames: [container.name],
-      updatedText: "live runtime",
-    } satisfies AppRow))
+    .map((container) => {
+      const stackNamespace =
+        container.labels["binary-farm.managed-stack-id"] ||
+        container.labels["com.docker.compose.project"] ||
+        container.labels["com.docker.stack.namespace"] ||
+        null
+      const stack = stackNamespace
+        ? stacksById.get(stackNamespace) ?? stacksByName.get(stackNamespace) ?? null
+        : null
+
+      return {
+        id: `runtime:${container.id}`,
+        name: container.name,
+        managed: false,
+        managedByStack: Boolean(stack),
+        hostId: container.hostId,
+        siloId: stack?.siloId ?? null,
+        hostName: container.hostName,
+        desiredStatus:
+          container.state === "running" ? "running" : "stopped",
+        image: container.image,
+        network: null,
+        restart: null,
+        stackName: stack?.name ?? "unmanaged",
+        stackId: stack?.id ?? null,
+        secrets: 0,
+        ports: container.ports,
+        volumes: container.mounts,
+        runtimeStatus: `${container.name}: ${container.state}`,
+        deploymentState: stack
+          ? stack.lastDeployError
+            ? "failed"
+            : stack.lastDeployedAt
+              ? "stack"
+              : "stack pending"
+          : "unmanaged",
+        lastDeployedText: stack
+          ? formatRelativeTime(stack.lastDeployedAt)
+          : "runtime only",
+        lastDeployedBy: stack?.lastDeployedBy ?? null,
+        lastDeployError: stack?.lastDeployError ?? null,
+        commandPreview: stack
+          ? `Service managed by stack ${stack.name}`
+          : "Unmanaged runtime container",
+        labels: container.labels,
+        runtimeContainerIds: [container.id],
+        runtimeContainerNames: [container.name],
+        updatedText: "live runtime",
+      } satisfies AppRow
+    })
 
   const rows = [...apps, ...unmanagedApps].sort((a, b) =>
     a.name.localeCompare(b.name)
@@ -2286,12 +2316,32 @@ function countComposeServices(composeYaml: string) {
 export async function loadStacksPageData(
   signal: AbortSignal
 ): Promise<StacksPageData> {
-  const [stacksResponse, hostsResponse] = await Promise.all([
+  const [stacksResponse, hostsResponse, appsResponse] = await Promise.all([
     fetchJson<StackResponse>("/api/stacks", signal),
     fetchJson<HostResponse>("/api/hosts", signal),
+    fetchJson<AppResponse>("/api/apps", signal),
   ])
 
   const runtimeContainers = flattenRuntimeContainers(hostsResponse.hosts)
+  const appsByStackId = new Map<
+    string,
+    Array<{ id: string; name: string; image: string }>
+  >()
+
+  for (const app of appsResponse.apps) {
+    if (!app.stackId) {
+      continue
+    }
+
+    const stackApps = appsByStackId.get(app.stackId) ?? []
+    stackApps.push({
+      id: app.id,
+      name: app.name,
+      image: app.image,
+    })
+    appsByStackId.set(app.stackId, stackApps)
+  }
+
   const stacks = stacksResponse.stacks
     .filter(
       (stack) =>
@@ -2334,7 +2384,11 @@ export async function loadStacksPageData(
         updatedText: formatRelativeTime(stack.updatedAt),
         composeYaml: stack.composeYaml,
         composePreview: stack.composeYaml.split("\n").slice(0, 8).join("\n"),
+        apps: (appsByStackId.get(stack.id) ?? []).sort((a, b) =>
+          a.name.localeCompare(b.name)
+        ),
         containers: runtimeMatches.map((container) => ({
+          id: container.id,
           name: container.name,
           image: container.image,
           status: container.status,

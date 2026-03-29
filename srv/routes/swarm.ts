@@ -1,6 +1,6 @@
 import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 import { ensureOperator } from "../auth/session"
-import { getHost } from "../db/db"
+import { hostRepository } from "../db/hosts"
 import {
   createSwarm,
   getSwarm,
@@ -28,11 +28,11 @@ function swarmManagerAddr(advertiseAddr: string | null) {
 export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/swarm/init"] = {
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN()
       }
 
@@ -50,7 +50,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const host = getHost(hostId)
+        const host = await hostRepository.get(hostId)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
@@ -72,7 +72,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
           managerToken: swarm.managerToken,
         })
 
-        ctx.publishDashboard({ type: "swarm-created", id: record?.id ?? null })
+        await ctx.publishDashboard({ type: "swarm-created", id: record?.id ?? null })
         return Response.json({ ok: true, swarm: record })
       } catch (error) {
         return Response.json(
@@ -87,8 +87,8 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/swarms"] = {
-    GET: (request: Request) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: Request) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -97,12 +97,12 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/swarm/:id"] = {
-    DELETE: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    DELETE: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN()
       }
 
@@ -111,18 +111,18 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
         return Response.json({ ok: false, error: "Swarm not found" }, { status: 404 })
       }
 
-      ctx.publishDashboard({ type: "swarm-deleted", id: request.params.id })
+      await ctx.publishDashboard({ type: "swarm-deleted", id: request.params.id })
       return Response.json({ ok: true })
     },
   }
 
   app["/api/swarm/:id/join-host"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN()
       }
 
@@ -138,7 +138,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
           return Response.json({ ok: false, error: "hostId is required" }, { status: 400 })
         }
 
-        const host = getHost(hostId)
+        const host = await hostRepository.get(hostId)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
@@ -170,11 +170,11 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/swarm/:id/leave-host"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN()
       }
 
@@ -193,7 +193,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
           return Response.json({ ok: false, error: "hostId is required" }, { status: 400 })
         }
 
-        const host = getHost(hostId)
+        const host = await hostRepository.get(hostId)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
@@ -217,7 +217,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/swarm/:id/host-status"] = {
     GET: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -233,7 +233,7 @@ export function registerSwarmRoutes(app: RouteMap, ctx: AppContext) {
           return Response.json({ ok: false, error: "hostId is required" }, { status: 400 })
         }
 
-        const host = getHost(hostId)
+        const host = await hostRepository.get(hostId)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }

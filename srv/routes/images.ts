@@ -1,4 +1,5 @@
-import { getHost, recordActivity } from "../db/db"
+import { hostRepository } from "../db/hosts"
+import { logActivity } from "../db/db"
 import { docker } from "../docker"
 import { ensureOperator } from "../auth/session"
 
@@ -7,12 +8,12 @@ import type { AppContext, RouteMap, RoutedRequest } from "./types"
 import { UNAUTHORIZED } from "srv/auth/response"
 
 export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
-  app["/api/images"] = (request: Request) => {
-    if (!ensureOperator(request)) {
+  app["/api/images"] = async (request: Request) => {
+    if (!(await ensureOperator(request))) {
       return UNAUTHORIZED()
     }
 
-    const images = flattenRuntimeImages(ctx.hostRuntime, ctx.localHostId)
+    const images = await flattenRuntimeImages(ctx.hostRuntime, ctx.localHostId)
     return Response.json({
       images,
       summary: {
@@ -26,12 +27,12 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/images/:hostId"] = {
-    GET: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const images = flattenRuntimeImages(ctx.hostRuntime, ctx.localHostId).filter(
+      const images = (await flattenRuntimeImages(ctx.hostRuntime, ctx.localHostId)).filter(
         (image) => image.hostId === request.params.hostId
       )
       return Response.json({
@@ -48,7 +49,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/images/pull"] = {
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -66,13 +67,13 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const host = getHost(hostId)
+        const host = await hostRepository.get(hostId)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
         const result = await ctx.dispatchCommand(hostId, docker.images.pull(image))
-        recordActivity("image.pulled", { image }, hostId)
+        await logActivity({ eventType: "image.pulled", detail: { image }, hostId })
         return Response.json({ ok: true, host, result })
       } catch (error) {
         return Response.json(
@@ -88,7 +89,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/images/remove"] = {
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -107,7 +108,7 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const host = getHost(hostId)
+        const host = await hostRepository.get(hostId)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
@@ -116,7 +117,11 @@ export function registerImagesRoutes(app: RouteMap, ctx: AppContext) {
           hostId,
           docker.images.remove(ref, Boolean(body.force))
         )
-        recordActivity("image.removed", { ref, force: Boolean(body.force) }, hostId)
+        await logActivity({
+          eventType: "image.removed",
+          detail: { ref, force: Boolean(body.force) },
+          hostId,
+        })
         return Response.json({ ok: true, host, result })
       } catch (error) {
         return Response.json(

@@ -1,22 +1,8 @@
 import {
-  addTeamMember,
-  assignTeamToSilo,
-  createOrg,
-  createSilo,
-  createTeam,
-  deleteSilo,
-  deleteTeam,
-  getOrg,
-  getSilo,
-  getTeam,
-  listOrgs,
-  listSilos,
-  listTeamMembers,
-  listTeams,
-  listTeamSilos,
-  removeTeamFromSilo,
-  removeTeamMember,
-} from "../db/db"
+  orgRepository,
+  siloRepository,
+  teamRepository,
+} from "../db/orgs"
 import { ensureOperator } from "../auth/session"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
 import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
@@ -33,33 +19,33 @@ function teamNotFound() {
   return Response.json({ ok: false, error: "Team not found" }, { status: 404 })
 }
 
-function requireAdmin(request: Request, ctx: AppContext) {
-  if (!ensureOperator(request)) {
+async function requireAdmin(request: Request, ctx: AppContext) {
+  if (!(await ensureOperator(request))) {
     return UNAUTHORIZED()
   }
 
-  if (!ctx.isAdminOperator(request)) {
+  if (!(await ctx.isAdminOperator(request))) {
     return FORBIDDEN("Admin access required")
   }
 
   return null
 }
 
-function orgMatchesPath(orgId: string) {
-  const org = getOrg(orgId)
+async function orgMatchesPath(orgId: string) {
+  const org = await orgRepository.get(orgId)
   return org ?? null
 }
 
-function siloMatchesOrg(orgId: string, siloId: string) {
-  const silo = getSilo(siloId)
+async function siloMatchesOrg(orgId: string, siloId: string) {
+  const silo = await siloRepository.get(siloId)
   if (!silo || silo.org_id !== orgId) {
     return null
   }
   return silo
 }
 
-function teamMatchesOrg(orgId: string, teamId: string) {
-  const team = getTeam(teamId)
+async function teamMatchesOrg(orgId: string, teamId: string) {
+  const team = await teamRepository.get(teamId)
   if (!team || team.org_id !== orgId) {
     return null
   }
@@ -68,28 +54,29 @@ function teamMatchesOrg(orgId: string, teamId: string) {
 
 export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/silos"] = {
-    GET: (request: Request) => {
-      const auth = requireAdmin(request, ctx)
+    GET: async (request: Request) => {
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const silos = listOrgs().flatMap((org) => listSilos(org.id))
+      const orgs = await orgRepository.list()
+      const silos = (await Promise.all(orgs.map((org) => siloRepository.findByOrg(org.id)))).flat()
       return Response.json({ silos })
     },
   }
 
   app["/api/orgs"] = {
-    GET: (request: Request) => {
-      const auth = requireAdmin(request, ctx)
+    GET: async (request: Request) => {
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      return Response.json({ orgs: listOrgs() })
+      return Response.json({ orgs: await orgRepository.list() })
     },
     POST: async (request: Request) => {
-      const auth = requireAdmin(request, ctx)
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
@@ -109,7 +96,7 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const org = createOrg({ name, slug })
+        const org = await orgRepository.create({ name, slug })
         return Response.json({ ok: true, org })
       } catch (error) {
         return Response.json(
@@ -125,25 +112,25 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/orgs/:orgId/silos"] = {
-    GET: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
-      return Response.json({ silos: listSilos(org.id) })
+      return Response.json({ silos: await siloRepository.findByOrg(org.id) })
     },
     POST: async (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
@@ -163,7 +150,7 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const silo = createSilo({ orgId: org.id, name, slug })
+        const silo = await siloRepository.create({ orgId: org.id, name, slug })
         return Response.json({ ok: true, silo })
       } catch (error) {
         return Response.json(
@@ -179,53 +166,54 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/orgs/:orgId/silos/:siloId"] = {
-    DELETE: (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+    DELETE: async (request: RoutedRequest) => {
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
-      const silo = siloMatchesOrg(org.id, request.params.siloId)
+      const silo = await siloMatchesOrg(org.id, request.params.siloId)
       if (!silo) {
         return siloNotFound()
       }
 
-      deleteSilo(silo.id)
+      await siloRepository.remove(silo.id)
       return Response.json({ ok: true })
     },
   }
 
   app["/api/orgs/:orgId/teams"] = {
-    GET: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
+      const teams = await teamRepository.listByOrg(org.id)
       return Response.json({
-        teams: listTeams(org.id).map((team) => ({
+        teams: await Promise.all(teams.map(async (team) => ({
           ...team,
-          members: listTeamMembers(team.id),
-          silos: listTeamSilos(team.id),
-        })),
+          members: await teamRepository.listMembers(team.id),
+          silos: await teamRepository.listSilos(team.id),
+        }))),
       })
     },
     POST: async (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
@@ -245,7 +233,7 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const team = createTeam({ orgId: org.id, name, slug })
+        const team = await teamRepository.create({ orgId: org.id, name, slug })
         return Response.json({ ok: true, team })
       } catch (error) {
         return Response.json(
@@ -261,40 +249,40 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/orgs/:orgId/teams/:teamId"] = {
-    DELETE: (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+    DELETE: async (request: RoutedRequest) => {
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
-      const team = teamMatchesOrg(org.id, request.params.teamId)
+      const team = await teamMatchesOrg(org.id, request.params.teamId)
       if (!team) {
         return teamNotFound()
       }
 
-      deleteTeam(team.id)
+      await teamRepository.remove(team.id)
       return Response.json({ ok: true })
     },
   }
 
   app["/api/orgs/:orgId/teams/:teamId/members"] = {
     POST: async (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
-      const team = teamMatchesOrg(org.id, request.params.teamId)
+      const team = await teamMatchesOrg(org.id, request.params.teamId)
       if (!team) {
         return teamNotFound()
       }
@@ -312,7 +300,7 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        addTeamMember(team.id, userId)
+        await teamRepository.addMember(team.id, userId)
         return Response.json({ ok: true })
       } catch (error) {
         return Response.json(
@@ -328,40 +316,40 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/orgs/:orgId/teams/:teamId/members/:userId"] = {
-    DELETE: (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+    DELETE: async (request: RoutedRequest) => {
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
-      const team = teamMatchesOrg(org.id, request.params.teamId)
+      const team = await teamMatchesOrg(org.id, request.params.teamId)
       if (!team) {
         return teamNotFound()
       }
 
-      removeTeamMember(team.id, request.params.userId)
+      await teamRepository.removeMember(team.id, request.params.userId)
       return Response.json({ ok: true })
     },
   }
 
   app["/api/orgs/:orgId/teams/:teamId/silos"] = {
     POST: async (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
-      const team = teamMatchesOrg(org.id, request.params.teamId)
+      const team = await teamMatchesOrg(org.id, request.params.teamId)
       if (!team) {
         return teamNotFound()
       }
@@ -379,12 +367,12 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const silo = siloMatchesOrg(org.id, siloId)
+        const silo = await siloMatchesOrg(org.id, siloId)
         if (!silo) {
           return siloNotFound()
         }
 
-        assignTeamToSilo(team.id, silo.id)
+        await teamRepository.assignToSilo(team.id, silo.id)
         return Response.json({ ok: true })
       } catch (error) {
         return Response.json(
@@ -402,28 +390,28 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/orgs/:orgId/teams/:teamId/silos/:siloId"] = {
-    DELETE: (request: RoutedRequest) => {
-      const auth = requireAdmin(request, ctx)
+    DELETE: async (request: RoutedRequest) => {
+      const auth = await requireAdmin(request, ctx)
       if (auth) {
         return auth
       }
 
-      const org = orgMatchesPath(request.params.orgId)
+      const org = await orgMatchesPath(request.params.orgId)
       if (!org) {
         return orgNotFound()
       }
 
-      const team = teamMatchesOrg(org.id, request.params.teamId)
+      const team = await teamMatchesOrg(org.id, request.params.teamId)
       if (!team) {
         return teamNotFound()
       }
 
-      const silo = siloMatchesOrg(org.id, request.params.siloId)
+      const silo = await siloMatchesOrg(org.id, request.params.siloId)
       if (!silo) {
         return siloNotFound()
       }
 
-      removeTeamFromSilo(team.id, silo.id)
+      await teamRepository.removeFromSilo(team.id, silo.id)
       return Response.json({ ok: true })
     },
   }

@@ -1,6 +1,7 @@
 import os from "node:os"
 
-import { ensureHost, listPersistedRunners, resolveSecretEnv } from "./db/db"
+import { hostRepository, runnerRepository } from "./db/hosts"
+import { secretRepository } from "./db/secrets"
 import type { DockerCommand, HostToRunnerMessage } from "./docker"
 import {
   executeLocalDockerCommand,
@@ -42,8 +43,8 @@ import appShell from "../index.html"
 const port = Number(process.env.PORT || 3000)
 const localHostId = process.env.BINARY_FARM_LOCAL_HOST_ID || "local"
 
-function isAdminOperator(request: Request) {
-  return operatorRole(request) === "admin"
+async function isAdminOperator(request: Request) {
+  return (await operatorRole(request)) === "admin"
 }
 
 function requestIsSecure(request: Request) {
@@ -94,14 +95,15 @@ function primaryLocalIp() {
   return "127.0.0.1"
 }
 
-ensureHost({
+await hostRepository.ensureHost({
   id: localHostId,
   name: process.env.BINARY_FARM_LOCAL_HOSTNAME || os.hostname(),
   ip: process.env.BINARY_FARM_LOCAL_IP || primaryLocalIp(),
 })
 
+const persistedRunners = await runnerRepository.list()
 const hostRuntime = new Map<string, HostRuntimeState>(
-  listPersistedRunners().map((runner) => [
+  persistedRunners.map((runner) => [
     runner.hostId,
     {
       hostId: runner.hostId,
@@ -121,7 +123,6 @@ const hostRuntime = new Map<string, HostRuntimeState>(
 
 const pendingCommands: PendingCommandsMap = new Map()
 let localRuntimeRefreshInFlight: Promise<void> | null = null
-
 
 async function refreshLocalRuntimeState() {
   if (localRuntimeRefreshInFlight) {
@@ -180,7 +181,7 @@ async function dispatchCommand(hostId: string, command: DockerCommand) {
   const runtime = hostRuntime.get(hostId)
   if (hostId === localHostId && (!runtime?.socket || !runtime?.runnerId)) {
     const result = await executeLocalDockerCommand(command)
-    await refreshLocalRuntimeState().catch(() => { })
+    await refreshLocalRuntimeState().catch(() => {})
     return result
   }
 
@@ -215,7 +216,7 @@ async function dispatchCommand(hostId: string, command: DockerCommand) {
   })
 }
 
-function resolveCommandSecrets(command: DockerCommand): DockerCommand {
+async function resolveCommandSecrets(command: DockerCommand): Promise<DockerCommand> {
   if (command.kind === "containers.deploy") {
     return {
       ...command,
@@ -223,7 +224,7 @@ function resolveCommandSecrets(command: DockerCommand): DockerCommand {
         ...command.spec,
         resolvedEnv: {
           ...(command.spec.env ?? {}),
-          ...resolveSecretEnv(command.spec.secretEnv),
+          ...await secretRepository.resolveSecretEnv(command.spec.secretEnv),
           ...(command.spec.resolvedEnv ?? {}),
         },
       },
@@ -237,7 +238,7 @@ function resolveCommandSecrets(command: DockerCommand): DockerCommand {
         ...command.spec,
         resolvedEnv: {
           ...(command.spec.env ?? {}),
-          ...resolveSecretEnv(command.spec.secretEnv),
+          ...await secretRepository.resolveSecretEnv(command.spec.secretEnv),
           ...(command.spec.resolvedEnv ?? {}),
         },
       },
@@ -249,13 +250,13 @@ function resolveCommandSecrets(command: DockerCommand): DockerCommand {
 
 let server: Bun.Server<SocketData>
 
-function publishDashboard(event?: unknown) {
+async function publishDashboard(event?: unknown) {
   server.publish(
     "dashboard",
     JSON.stringify({
       type: "snapshot",
       payload: {
-        hosts: hostSnapshot(hostRuntime, localHostId),
+        hosts: await hostSnapshot(hostRuntime, localHostId),
         generatedAt: Date.now(),
       },
       event,
@@ -298,8 +299,8 @@ registerSwarmRoutes(routes, ctx)
 registerRegistryRoutes(routes, ctx)
 server = Bun.serve<SocketData>({
   port,
-  development: true, // TODO: Needs to be set by env
-  routes: routes,
+  development: true,
+  routes,
   async fetch(request, server) {
     const url = new URL(request.url)
 
@@ -327,7 +328,7 @@ server = Bun.serve<SocketData>({
   websocket: {
     open(socket) {
       if (socket.data.kind === "dashboard") {
-        handleDashboardOpen(socket, hostRuntime, localHostId)
+        void handleDashboardOpen(socket, hostRuntime, localHostId)
       }
     },
     message(socket, raw) {
@@ -336,14 +337,13 @@ server = Bun.serve<SocketData>({
         return
       }
 
-      handleRunnerMessage(socket, raw, hostRuntime, pendingCommands, server)
+      void handleRunnerMessage(socket, raw, hostRuntime, pendingCommands, server)
     },
     close(socket) {
       if (socket.data.kind === "runner") {
-        handleRunnerClose(socket, hostRuntime, server)
+        void handleRunnerClose(socket, hostRuntime, server)
       }
     },
   },
 })
-// TODO: needs to be set by env or use the ADDR const above.
 console.log(`Binary Farm Bun host listening on http://localhost:${server.port}`)

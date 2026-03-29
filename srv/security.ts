@@ -1,23 +1,12 @@
 import { randomUUID } from "node:crypto"
-import {
-  BOOTSTRAP_OPERATOR_ID,
-  BOOTSTRAP_OPERATOR_USERNAME,
-  deleteExpiredSessions,
-  deleteSession,
-  getOperatorAuthByUsername,
-  getOperatorTeams,
-  getOperatorById,
-  getSessionById,
-  getUserSilos,
-  insertSession,
-  listOperators,
-  touchSession,
-  updateOperatorLogin,
-} from "./db/db"
+import { teamRepository, siloRepository } from "./db/orgs"
+import { operatorRepository, sessionRepository } from "./db/users"
 import { generateToken, hashSecret, verifySecret } from "./crypto"
 
 export { generateToken, hashSecret, verifySecret }
-export { listOperators, BOOTSTRAP_OPERATOR_ID, BOOTSTRAP_OPERATOR_USERNAME }
+export const listOperators = () => operatorRepository.list()
+export const BOOTSTRAP_OPERATOR_ID = "operator-admin"
+export const BOOTSTRAP_OPERATOR_USERNAME = "admin"
 
 export const SESSION_COOKIE_NAME = "bf_session"
 export const CSRF_COOKIE_NAME = "bf_csrf"
@@ -33,14 +22,14 @@ function parseSessionToken(token: string) {
   return { sessionId, sessionSecret }
 }
 
-export function verifyOperatorCredentials(username: string, password: string) {
+export async function verifyOperatorCredentials(username: string, password: string) {
   const normalizedUsername = username.trim()
   const candidatePassword = password.trim()
   if (!normalizedUsername || !candidatePassword) {
     return null
   }
 
-  const user = getOperatorAuthByUsername(normalizedUsername)
+  const user = await operatorRepository.findAuthByUsername(normalizedUsername)
   if (!user || !user.localAuthEnabled || !verifySecret(candidatePassword, user.passwordHash)) {
     return null
   }
@@ -54,15 +43,15 @@ export function verifyOperatorCredentials(username: string, password: string) {
   }
 }
 
-export function issueSessionToken(userId: string) {
-  deleteExpiredSessions(Date.now())
+export async function issueSessionToken(userId: string) {
+  await sessionRepository.deleteExpired(Date.now())
 
-  const user = getOperatorById(userId)
+  const user = await operatorRepository.get(userId)
   if (!user) {
     throw new Error("Operator not found")
   }
-  const silos = getUserSilos(user.id)
-  const teams = getOperatorTeams(user.id)
+  const silos = await siloRepository.findByUser(user.id)
+  const teams = await teamRepository.listOperatorTeams(user.id)
 
   const now = Date.now()
   const sessionId = randomUUID()
@@ -70,8 +59,8 @@ export function issueSessionToken(userId: string) {
   const token = `${sessionId}.${sessionSecret}`
   const expiresAt = now + SESSION_TTL_MS
 
-  insertSession(sessionId, userId, hashSecret(sessionSecret), now, expiresAt)
-  updateOperatorLogin(userId, now)
+  await sessionRepository.create({ id: sessionId, userId, tokenHash: hashSecret(sessionSecret), now, expiresAt })
+  await operatorRepository.updateLastLogin(userId, now)
 
   return {
     token,
@@ -92,7 +81,7 @@ export function issueSessionToken(userId: string) {
   }
 }
 
-export function verifySessionToken(token: string | null | undefined) {
+export async function verifySessionToken(token: string | null | undefined) {
   if (!token) {
     return null
   }
@@ -102,15 +91,15 @@ export function verifySessionToken(token: string | null | undefined) {
     return null
   }
 
-  deleteExpiredSessions(Date.now())
+  await sessionRepository.deleteExpired(Date.now())
 
-  const session = getSessionById(parsed.sessionId)
+  const session = await sessionRepository.get(parsed.sessionId)
   if (!session) {
     return null
   }
 
   if (session.expires_at <= Date.now()) {
-    deleteSession(session.id)
+    await sessionRepository.remove(session.id)
     return null
   }
 
@@ -118,16 +107,16 @@ export function verifySessionToken(token: string | null | undefined) {
     return null
   }
 
-  const user = getOperatorById(session.user_id)
+  const user = await operatorRepository.get(session.user_id)
   if (!user) {
-    deleteSession(session.id)
+    await sessionRepository.remove(session.id)
     return null
   }
-  const silos = getUserSilos(user.id)
-  const teams = getOperatorTeams(user.id)
+  const silos = await siloRepository.findByUser(user.id)
+  const teams = await teamRepository.listOperatorTeams(user.id)
 
   const nextExpiry = Date.now() + SESSION_TTL_MS
-  touchSession(session.id, Date.now(), nextExpiry)
+  await sessionRepository.touch(session.id, Date.now(), nextExpiry)
 
   return {
     user: {
@@ -147,7 +136,7 @@ export function verifySessionToken(token: string | null | undefined) {
   }
 }
 
-export function revokeSessionToken(token: string | null | undefined) {
+export async function revokeSessionToken(token: string | null | undefined) {
   if (!token) {
     return false
   }
@@ -157,7 +146,7 @@ export function revokeSessionToken(token: string | null | undefined) {
     return false
   }
 
-  deleteSession(parsed.sessionId)
+  await sessionRepository.remove(parsed.sessionId)
   return true
 }
 

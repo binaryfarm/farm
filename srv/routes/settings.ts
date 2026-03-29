@@ -1,4 +1,5 @@
-import { setControlPlaneState, getControlPlaneState, recordActivity } from "../db/db"
+import { logActivity } from "../db/db"
+import { controlPlaneStateRepository } from "../db/system"
 import { ensureOperator, operatorUsername } from "../auth/session"
 import { getOrgEmailDomain, normalizeEmailDomain, setOidcSettings, setOrgEmailDomain } from "../auth/config"
 
@@ -90,7 +91,7 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
             )
           }
 
-          setControlPlaneState("management_plane_url", managementPlaneUrl)
+          controlPlaneStateRepository.set("management_plane_url", managementPlaneUrl)
         }
 
         if (clusterName !== undefined) {
@@ -101,7 +102,7 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
             )
           }
 
-          setControlPlaneState("cluster_name", clusterName)
+          controlPlaneStateRepository.set("cluster_name", clusterName)
         }
 
         if (orgEmailDomain !== undefined) {
@@ -128,16 +129,19 @@ export function registerSettingsRoutes(app: RouteMap, ctx: AppContext) {
           })
         }
 
-        recordActivity("settings.updated", {
-          changedBy: operatorUsername(request),
-          managementPlaneUrl:
-            managementPlaneUrl ?? getControlPlaneState("management_plane_url"),
-          clusterName: clusterName ?? getControlPlaneState("cluster_name"),
-          orgEmailDomain:
-            orgEmailDomain === undefined ? getOrgEmailDomain() : orgEmailDomain,
-          oidcEnabled: oidc?.enabled,
-          oidcIssuer: oidc?.issuer,
-          oidcClientId: oidc?.clientId,
+        logActivity({
+          eventType: "settings.updated",
+          detail: {
+            changedBy: operatorUsername(request),
+            managementPlaneUrl:
+              managementPlaneUrl ?? controlPlaneStateRepository.get("management_plane_url"),
+            clusterName: clusterName ?? controlPlaneStateRepository.get("cluster_name"),
+            orgEmailDomain:
+              orgEmailDomain === undefined ? getOrgEmailDomain() : orgEmailDomain,
+            oidcEnabled: oidc?.enabled,
+            oidcIssuer: oidc?.issuer,
+            oidcClientId: oidc?.clientId,
+          },
         })
 
         return Response.json({

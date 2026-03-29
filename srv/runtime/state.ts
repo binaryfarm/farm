@@ -1,14 +1,14 @@
 import {
   computeStackDraftStatus,
-  getManagedStackDefinition,
-  listHosts,
-  listManagedApps,
-  resolveSecretEnv,
   type ManagedApp,
   type ManagedModel,
   type ManagedStack,
   type StackDraftStatus,
 } from "../db/db"
+import { hostRepository } from "../db/hosts"
+import { managedAppRepository } from "../db/apps"
+import { managedStackRepository } from "../db/stacks"
+import { secretRepository } from "../db/secrets"
 import { docker, type RuntimeInventory, type TelemetrySnapshot } from "../docker"
 
 export type HostRef = {
@@ -99,16 +99,16 @@ export type RuntimeNetworkRecord = {
   ingress: boolean
   labels: Record<string, string>
 }
-// GR - WTF is this?
+
 function readText(value: unknown) {
   return typeof value === "string" ? value.trim() : ""
 }
-// GR - WTF is this?
+
 function readOptionalText(value: unknown) {
   const text = readText(value)
   return text || null
 }
-// GR - WTF is this?
+
 function readString(value: Record<string, unknown>, fields: string[]) {
   for (const field of fields) {
     const text = readOptionalText(value[field])
@@ -119,11 +119,11 @@ function readString(value: Record<string, unknown>, fields: string[]) {
 
   return ""
 }
-// GR - WTF is this?
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value)
 }
-// GR - WTF is this?
+
 function parseRuntimeLabels(raw: unknown) {
   if (!raw) {
     return {}
@@ -169,7 +169,7 @@ function parseRuntimeLabels(raw: unknown) {
 
   return labels
 }
-// GR - WTF is this?
+
 export function runtimeSnapshot(
   hostRuntime: Map<string, HostRuntimeState>,
   hostId: string
@@ -193,22 +193,24 @@ export function runtimeSnapshot(
   }
 }
 
-export function hostSnapshot(
+export async function hostSnapshot(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  return listHosts().map((host) => ({
+  const hosts = await hostRepository.list()
+  return hosts.map((host) => ({
     ...host,
     runtime: runtimeSnapshot(hostRuntime, host.id),
     isLocal: host.id === localHostId,
   }))
 }
 
-export function runnerSnapshot(
+export async function runnerSnapshot(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  return hostSnapshot(hostRuntime, localHostId)
+  const hosts = await hostSnapshot(hostRuntime, localHostId)
+  return hosts
     .map((host) => {
       if (!host.runtime?.runnerId) {
         return null
@@ -230,12 +232,13 @@ export function runnerSnapshot(
     .filter(Boolean)
 }
 
-export function hostRefMap(
+export async function hostRefMap(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
+  const hosts = await hostSnapshot(hostRuntime, localHostId)
   return new Map<string, HostRef>(
-    hostSnapshot(hostRuntime, localHostId).map((host) => [
+    hosts.map((host) => [
       host.id,
       {
         id: host.id,
@@ -251,7 +254,9 @@ function readTelemetryNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null
 }
 
-function hostPlacementScore(host: ReturnType<typeof hostSnapshot>[number]) {
+function hostPlacementScore(
+  host: Awaited<ReturnType<typeof hostSnapshot>>[number]
+) {
   const telemetry = host.runtime?.telemetry
   const online = Boolean(host.runtime?.online)
   if (!online) {
@@ -273,11 +278,11 @@ function hostPlacementScore(host: ReturnType<typeof hostSnapshot>[number]) {
   return memoryFreeRatio * 0.5 + diskFreeRatio * 0.3 + cpuHeadroom * 0.2
 }
 
-export function selectBestFitHost(
+export async function selectBestFitHost(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  const candidates = hostSnapshot(hostRuntime, localHostId)
+  const candidates = (await hostSnapshot(hostRuntime, localHostId))
     .filter((host) => Boolean(host.runtime?.online))
     .sort((a, b) => {
       const scoreDiff = hostPlacementScore(b) - hostPlacementScore(a)
@@ -290,12 +295,13 @@ export function selectBestFitHost(
 
   return candidates[0] ?? null
 }
-// GR - WTF is this?
-export function flattenRuntimeContainers(
+
+export async function flattenRuntimeContainers(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  return hostSnapshot(hostRuntime, localHostId).flatMap((host) => {
+  const hosts = await hostSnapshot(hostRuntime, localHostId)
+  return hosts.flatMap((host) => {
     const containers = Array.isArray(host.runtime?.inventory?.containers)
       ? host.runtime?.inventory?.containers ?? []
       : []
@@ -325,12 +331,13 @@ export function flattenRuntimeContainers(
     })
   })
 }
-// GR - WTF is this?
-export function flattenRuntimeImages(
+
+export async function flattenRuntimeImages(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  return hostSnapshot(hostRuntime, localHostId).flatMap((host) => {
+  const hosts = await hostSnapshot(hostRuntime, localHostId)
+  return hosts.flatMap((host) => {
     const images = Array.isArray(host.runtime?.inventory?.images)
       ? host.runtime?.inventory?.images ?? []
       : []
@@ -362,12 +369,13 @@ export function flattenRuntimeImages(
     })
   })
 }
-// GR - WTF is this?
-export function flattenRuntimeVolumes(
+
+export async function flattenRuntimeVolumes(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  return hostSnapshot(hostRuntime, localHostId).flatMap((host) => {
+  const hosts = await hostSnapshot(hostRuntime, localHostId)
+  return hosts.flatMap((host) => {
     const volumes = Array.isArray(host.runtime?.inventory?.volumes)
       ? host.runtime?.inventory?.volumes ?? []
       : []
@@ -392,12 +400,13 @@ export function flattenRuntimeVolumes(
     })
   })
 }
-// GR - WTF is this?
-export function flattenRuntimeNetworks(
+
+export async function flattenRuntimeNetworks(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  return hostSnapshot(hostRuntime, localHostId).flatMap((host) => {
+  const hosts = await hostSnapshot(hostRuntime, localHostId)
+  return hosts.flatMap((host) => {
     const networks = Array.isArray(host.runtime?.inventory?.networks)
       ? host.runtime?.inventory?.networks ?? []
       : []
@@ -424,13 +433,14 @@ export function flattenRuntimeNetworks(
     })
   })
 }
-// GR - WTF is this?
-export function findManagedAppContainers(
+
+export async function findManagedAppContainers(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string,
   app: ManagedApp
 ) {
-  return flattenRuntimeContainers(hostRuntime, localHostId).filter((container) => {
+  const containers = await flattenRuntimeContainers(hostRuntime, localHostId)
+  return containers.filter((container) => {
     const managedId = container.labels["binary-farm.managed-app-id"]
     const managedStack = container.labels["binary-farm.managed-stack-id"]
     return (
@@ -441,7 +451,7 @@ export function findManagedAppContainers(
     )
   })
 }
-// GR - WTF is this?
+
 export function setDeploymentLabels(base: Record<string, string>, app: ManagedApp) {
   return {
     ...base,
@@ -466,15 +476,15 @@ function sanitizeContainerName(name: string, fallbackId: string) {
 
   return `app-${fallbackId.replace(/[^A-Za-z0-9_.-]+/g, "-")}`
 }
-// GR - WTF is this?
-export function buildAppDeployCommand(app: ManagedApp) {
+
+export async function buildAppDeployCommand(app: ManagedApp) {
   return docker.containers.deploy({
     name: sanitizeContainerName(app.name, app.id),
     image: app.image,
     command: app.command,
     env: app.env,
     secretEnv: app.secretEnv,
-    resolvedEnv: resolveSecretEnv(app.secretEnv),
+    resolvedEnv: await secretRepository.resolveSecretEnv(app.secretEnv),
     ports: app.ports,
     volumes: app.volumes,
     labels: setDeploymentLabels(app.labels, app),
@@ -483,17 +493,17 @@ export function buildAppDeployCommand(app: ManagedApp) {
     detach: true,
   })
 }
-// GR - WTF is this?
-export function buildStackDeployCommand(stack: ManagedStack) {
+
+export async function buildStackDeployCommand(stack: ManagedStack) {
   return docker.stacks.deploy({
     stack: stack.name,
     composeYaml: stack.composeYaml,
     env: stack.env,
     secretEnv: stack.secretEnv,
-    resolvedEnv: resolveSecretEnv(stack.secretEnv),
+    resolvedEnv: await secretRepository.resolveSecretEnv(stack.secretEnv),
   })
 }
-// GR - WTF is this?
+
 export function toManagedAppResponse(
   app: ManagedApp,
   refs: Map<string, HostRef>
@@ -503,19 +513,19 @@ export function toManagedAppResponse(
     host: app.hostId ? (refs.get(app.hostId) ?? null) : null,
   }
 }
-// GR - WTF is this?
-export function toManagedStackResponse(
+
+export async function toManagedStackResponse(
   stack: ManagedStack,
   refs: Map<string, HostRef>
-): ManagedStackResponse {
+): Promise<ManagedStackResponse> {
   return {
     ...stack,
     host: stack.hostId ? (refs.get(stack.hostId) ?? null) : null,
-    draftStatus: computeStackDraftStatus(stack),
-    definition: getManagedStackDefinition(stack.id),
+    draftStatus: await computeStackDraftStatus(stack),
+    definition: await managedStackRepository.getDefinition(stack.id),
   }
 }
-// GR - WTF is this?
+
 export function toManagedModelResponse(
   model: ManagedModel,
   refs: Map<string, HostRef>
@@ -525,15 +535,16 @@ export function toManagedModelResponse(
     host: model.hostId ? (refs.get(model.hostId) ?? null) : null,
   }
 }
-// GR - WTF is this?
-export function inferModelsFromApps(
+
+export async function inferModelsFromApps(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
-  const refs = hostRefMap(hostRuntime, localHostId)
+  const refs = await hostRefMap(hostRuntime, localHostId)
   const models = new Map<string, ManagedModelResponse>()
+  const apps = await managedAppRepository.list()
 
-  for (const app of listManagedApps()) {
+  for (const app of apps) {
     const labelValues = [
       app.labels.MODEL,
       app.labels.MODELS,

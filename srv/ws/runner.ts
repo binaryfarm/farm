@@ -1,13 +1,8 @@
 import {
-  getHost,
-  listPersistedRunners,
-  recordCommandResult,
-  recordDisconnect,
-  recordHeartbeat,
-  recordHello,
-  recordInventory,
-  recordTelemetry,
-} from "../db/db"
+  hostRepository,
+  runnerRepository,
+} from "../db/hosts"
+import { logActivity } from "../db/db"
 import type { RunnerHelloPayload, RunnerToHostMessage } from "../docker"
 import { hostSnapshot } from "../runtime/state"
 import { verifySecret } from "../security"
@@ -22,29 +17,31 @@ function publishDashboard(
   hostRuntime: HostRuntimeMap,
   event?: unknown
 ) {
-  server.publish(
-    "dashboard",
-    JSON.stringify({
-      type: "snapshot",
-      payload: {
-        hosts: hostSnapshot(
-          hostRuntime,
-          process.env.BINARY_FARM_LOCAL_HOST_ID || "local"
-        ),
-        generatedAt: Date.now(),
-      },
-      event,
-    })
-  )
+  void (async () => {
+    server.publish(
+      "dashboard",
+      JSON.stringify({
+        type: "snapshot",
+        payload: {
+          hosts: await hostSnapshot(
+            hostRuntime,
+            process.env.BINARY_FARM_LOCAL_HOST_ID || "local"
+          ),
+          generatedAt: Date.now(),
+        },
+        event,
+      })
+    )
+  })()
 }
 
-function verifyRunnerHello(payload: RunnerHelloPayload) {
-  for (const runner of listPersistedRunners()) {
+async function verifyRunnerHello(payload: RunnerHelloPayload) {
+  for (const runner of await runnerRepository.list()) {
     if (!verifySecret(payload.token, runner.tokenHash)) {
       continue
     }
 
-    const host = getHost(runner.hostId)
+    const host = await hostRepository.get(runner.hostId)
     if (!host) {
       return { ok: false as const, error: "Host is not registered" }
     }
@@ -85,7 +82,7 @@ function syncRuntimeState(
     socket,
     transport: "runner",
   })
-  recordHello({
+  void runnerRepository.recordHello({
     id: payload.runnerId,
     hostId: payload.hostId,
     hostname: payload.hostname,
@@ -114,6 +111,22 @@ export function handleRunnerMessage(
   pendingCommands: PendingCommandsMap,
   server: Bun.Server<SocketData>
 ) {
+  void handleRunnerMessageAsync(
+    socket,
+    message,
+    hostRuntime,
+    pendingCommands,
+    server
+  )
+}
+
+async function handleRunnerMessageAsync(
+  socket: Bun.ServerWebSocket<SocketData>,
+  message: string | Buffer,
+  hostRuntime: HostRuntimeMap,
+  pendingCommands: PendingCommandsMap,
+  server: Bun.Server<SocketData>
+) {
   const text = typeof message === "string" ? message : message.toString()
   const parsed = JSON.parse(text) as RunnerToHostMessage
 
@@ -122,7 +135,7 @@ export function handleRunnerMessage(
   }
 
   if (parsed.type === "hello") {
-    const verification = verifyRunnerHello(parsed.payload)
+    const verification = await verifyRunnerHello(parsed.payload)
     if (!verification.ok) {
       socket.close(1008, verification.error)
       return
@@ -169,7 +182,11 @@ export function handleRunnerMessage(
   runtime.socket = socket
 
   if (parsed.type === "heartbeat") {
-    recordHeartbeat(socket.data.hostId, socket.data.runnerId)
+    await runnerRepository.updateLastSeen(
+      socket.data.hostId,
+      socket.data.runnerId,
+      "runner.heartbeat"
+    )
     publishDashboard(server, hostRuntime, {
       type: "runner-heartbeat",
       hostId: socket.data.hostId,
@@ -179,7 +196,7 @@ export function handleRunnerMessage(
 
   if (parsed.type === "telemetry") {
     runtime.telemetry = parsed.payload.telemetry
-    recordTelemetry(
+    await runnerRepository.updateTelemetry(
       socket.data.hostId,
       socket.data.runnerId,
       parsed.payload.telemetry
@@ -193,7 +210,7 @@ export function handleRunnerMessage(
 
   if (parsed.type === "inventory") {
     runtime.inventory = parsed.payload.inventory
-    recordInventory(
+    await runnerRepository.updateInventory(
       socket.data.hostId,
       socket.data.runnerId,
       parsed.payload.inventory
@@ -206,14 +223,17 @@ export function handleRunnerMessage(
   }
 
   if (parsed.type === "command-result") {
-    recordCommandResult(
-      socket.data.hostId,
-      socket.data.runnerId,
-      parsed.payload.requestId,
-      parsed.payload.ok,
-      parsed.payload.output,
-      parsed.payload.error
-    )
+    await logActivity({
+      eventType: "runner.command_result",
+      detail: {
+        requestId: parsed.payload.requestId,
+        ok: parsed.payload.ok,
+        output: parsed.payload.output ?? null,
+        error: parsed.payload.error ?? null,
+      },
+      hostId: socket.data.hostId,
+      runnerId: socket.data.runnerId,
+    })
     const pending = pendingCommands.get(parsed.payload.requestId)
     if (!pending) {
       return
@@ -233,6 +253,14 @@ export function handleRunnerClose(
   hostRuntime: HostRuntimeMap,
   server: Bun.Server<SocketData>
 ) {
+  void handleRunnerCloseAsync(socket, hostRuntime, server)
+}
+
+async function handleRunnerCloseAsync(
+  socket: Bun.ServerWebSocket<SocketData>,
+  hostRuntime: HostRuntimeMap,
+  server: Bun.Server<SocketData>
+) {
   if (
     socket.data.kind !== "runner" ||
     !socket.data.hostId ||
@@ -246,7 +274,11 @@ export function handleRunnerClose(
     runtime.socket = null
     runtime.lastSeenAt = Date.now()
   }
-  recordDisconnect(socket.data.hostId, socket.data.runnerId)
+  await runnerRepository.updateLastSeen(
+    socket.data.hostId,
+    socket.data.runnerId,
+    "runner.disconnected"
+  )
   publishDashboard(server, hostRuntime, {
     type: "runner-disconnected",
     hostId: socket.data.hostId,

@@ -1,4 +1,4 @@
-import type { ManagedDesiredStatus } from "../db/db"
+import type { ManagedDesiredStatus } from "../db/apps"
 import type {
   ContainerRunPortBinding,
   ContainerRunVolumeBinding,

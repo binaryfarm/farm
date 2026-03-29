@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import { getControlPlaneState } from "../db/db"
+import { controlPlaneStateRepository } from "../db/system"
 
 export type RegistryStorageSettings = {
   driver: "filesystem" | "s3"
@@ -46,8 +46,11 @@ function toBlob(body: WritableBody, contentType?: string | null) {
   })
 }
 
-function readSetting(key: string, envKey?: string) {
-  return getControlPlaneState(key) || (envKey ? process.env[envKey] || null : null)
+async function readSetting(key: string, envKey?: string) {
+  return (
+    (await controlPlaneStateRepository.get(key)) ||
+    (envKey ? process.env[envKey] || null : null)
+  )
 }
 
 function normalizePrefix(prefix: string | null | undefined) {
@@ -55,50 +58,56 @@ function normalizePrefix(prefix: string | null | undefined) {
   return normalized
 }
 
-export function loadRegistryStorageSettings(): RegistryStorageSettings {
+export async function loadRegistryStorageSettings(): Promise<RegistryStorageSettings> {
   const driverValue =
-    readSetting("registry_storage_driver", "BINARY_FARM_REGISTRY_STORAGE_DRIVER") ||
+    (await readSetting(
+      "registry_storage_driver",
+      "BINARY_FARM_REGISTRY_STORAGE_DRIVER"
+    )) ||
     "filesystem"
   const driver = driverValue === "s3" ? "s3" : "filesystem"
   const rootDir =
-    readSetting("registry_storage_root", "BINARY_FARM_REGISTRY_STORAGE_ROOT") ||
+    (await readSetting("registry_storage_root", "BINARY_FARM_REGISTRY_STORAGE_ROOT")) ||
     join(process.cwd(), "data", "registry")
   const upstreamRegistry =
-    readSetting("registry_upstream_registry", "BINARY_FARM_REGISTRY_UPSTREAM") ||
+    (await readSetting("registry_upstream_registry", "BINARY_FARM_REGISTRY_UPSTREAM")) ||
     "https://registry-1.docker.io"
   const upstreamEnabled =
-    (readSetting("registry_upstream_enabled", "BINARY_FARM_REGISTRY_UPSTREAM_ENABLED") ||
+    ((await readSetting(
+      "registry_upstream_enabled",
+      "BINARY_FARM_REGISTRY_UPSTREAM_ENABLED"
+    )) ||
       "true") !== "false"
 
   const bucket =
-    readSetting("registry_s3_bucket", "BINARY_FARM_REGISTRY_S3_BUCKET") || ""
+    (await readSetting("registry_s3_bucket", "BINARY_FARM_REGISTRY_S3_BUCKET")) || ""
   const s3 =
     driver === "s3" && bucket
       ? {
         bucket,
         endpoint:
-          readSetting("registry_s3_endpoint", "BINARY_FARM_REGISTRY_S3_ENDPOINT") ||
+          (await readSetting("registry_s3_endpoint", "BINARY_FARM_REGISTRY_S3_ENDPOINT")) ||
           undefined,
         region:
-          readSetting("registry_s3_region", "BINARY_FARM_REGISTRY_S3_REGION") ||
+          (await readSetting("registry_s3_region", "BINARY_FARM_REGISTRY_S3_REGION")) ||
           undefined,
         accessKeyId:
-          readSetting(
+          (await readSetting(
             "registry_s3_access_key_id",
             "BINARY_FARM_REGISTRY_S3_ACCESS_KEY_ID"
-          ) || undefined,
+          )) || undefined,
         secretAccessKey:
-          readSetting(
+          (await readSetting(
             "registry_s3_secret_access_key",
             "BINARY_FARM_REGISTRY_S3_SECRET_ACCESS_KEY"
-          ) || undefined,
+          )) || undefined,
         sessionToken:
-          readSetting(
+          (await readSetting(
             "registry_s3_session_token",
             "BINARY_FARM_REGISTRY_S3_SESSION_TOKEN"
-          ) || undefined,
+          )) || undefined,
         prefix: normalizePrefix(
-          readSetting("registry_s3_prefix", "BINARY_FARM_REGISTRY_S3_PREFIX")
+          await readSetting("registry_s3_prefix", "BINARY_FARM_REGISTRY_S3_PREFIX")
         ),
       }
       : null
@@ -181,7 +190,7 @@ async function fileExists(path: string) {
 }
 
 export async function appendUploadChunk(uuid: string, chunk: Uint8Array) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   await ensureRegistryDirs(settings)
   const uploadPath = join(settings.rootDir, uploadRelativePath(uuid))
   await ensureParentDir(uploadPath)
@@ -198,7 +207,7 @@ export async function appendUploadChunk(uuid: string, chunk: Uint8Array) {
 }
 
 export async function readUploadState(uuid: string) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   const uploadPath = join(settings.rootDir, uploadRelativePath(uuid))
   const file = Bun.file(uploadPath)
   if (!(await file.exists())) {
@@ -212,7 +221,7 @@ export async function readUploadState(uuid: string) {
 }
 
 export async function cancelUpload(uuid: string) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   const uploadPath = join(settings.rootDir, uploadRelativePath(uuid))
   await rm(uploadPath, { force: true })
 }
@@ -222,7 +231,7 @@ async function writeBodyToStorage(
   body: WritableBody,
   contentType?: string | null
 ) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   await ensureRegistryDirs(settings)
 
   if (settings.driver === "filesystem") {
@@ -253,7 +262,7 @@ async function readBodyFromStorage(
   relativePathOrKey: string,
   contentType?: string | null
 ): Promise<StoredBody | null> {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
 
   if (settings.driver === "filesystem") {
     const path = join(settings.rootDir, relativePathOrKey)
@@ -283,7 +292,7 @@ async function readBodyFromStorage(
 }
 
 async function deleteStoredPath(relativePathOrKey: string) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
 
   if (settings.driver === "filesystem") {
     await rm(join(settings.rootDir, relativePathOrKey), { force: true })
@@ -370,7 +379,7 @@ export function parseDigestFromBody(body: Uint8Array) {
 }
 
 export async function blobExistsByDigest(digest: string) {
-  const settings = loadRegistryStorageSettings()
+  const settings = await loadRegistryStorageSettings()
   const relativePath = blobRelativePath(digest)
 
   if (settings.driver === "filesystem") {

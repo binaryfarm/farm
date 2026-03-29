@@ -1,14 +1,8 @@
 import { randomUUID } from "node:crypto"
 
-import {
-  deleteSessionsForUser,
-  getOperatorById,
-  insertOperator,
-  listActivity,
-  listOperators,
-  recordActivity,
-  updateOperatorPassword,
-} from "../db/db"
+import { logActivity } from "../db/db"
+import { activityLogRepository } from "../db/system"
+import { operatorRepository, sessionRepository } from "../db/users"
 import { ensureOperator, operatorUsername } from "../auth/session"
 import { emailMatchesOrgDomain, getOrgEmailDomain, normalizeOperatorEmail } from "../auth/config"
 import { hashSecret } from "../security"
@@ -21,28 +15,28 @@ function validatePassword(password: string) {
 }
 
 export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
-  app["/api/runners"] = (request: Request) => {
-    if (!ensureOperator(request)) {
+  app["/api/runners"] = async (request: Request) => {
+    if (!(await ensureOperator(request))) {
       return UNAUTHORIZED()
     }
 
-    return Response.json({ runners: runnerSnapshot(ctx.hostRuntime, ctx.localHostId) })
+    return Response.json({ runners: await runnerSnapshot(ctx.hostRuntime, ctx.localHostId) })
   }
 
   app["/api/operators"] = {
-    GET: (request: Request) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: Request) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      return Response.json({ operators: listOperators() })
+      return Response.json({ operators: await operatorRepository.list() })
     },
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN("Admin access required")
       }
 
@@ -57,7 +51,7 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
         const email = normalizeOperatorEmail(body.email)
         const password = body.password ?? ""
         const role = body.role === "admin" ? "admin" : "operator"
-        const orgEmailDomain = getOrgEmailDomain()
+        const orgEmailDomain = await getOrgEmailDomain()
 
         if (!username || !email || !password) {
           return Response.json(
@@ -73,7 +67,7 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        if (!emailMatchesOrgDomain(email)) {
+        if (!(await emailMatchesOrgDomain(email))) {
           return Response.json(
             {
               ok: false,
@@ -93,7 +87,7 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const operator = insertOperator({
+        const operator = await operatorRepository.create({
           id: `operator-${randomUUID()}`,
           username,
           email,
@@ -104,12 +98,15 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           now: Date.now(),
         })
 
-        recordActivity("operator.created", {
-          operatorId: operator?.id ?? null,
-          username,
-          email,
-          role,
-          createdBy: operatorUsername(request),
+        await logActivity({
+          eventType: "operator.created",
+          detail: {
+            operatorId: operator?.id ?? null,
+            username,
+            email,
+            role,
+            createdBy: await operatorUsername(request),
+          },
         })
 
         return Response.json({ ok: true, operator })
@@ -128,15 +125,15 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/operators/:id/password"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN("Admin access required")
       }
 
-      const existing = getOperatorById(request.params.id)
+      const existing = await operatorRepository.get(request.params.id)
       if (!existing) {
         return Response.json({ ok: false, error: "Operator not found" }, { status: 404 })
       }
@@ -159,19 +156,22 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const operator = updateOperatorPassword(
+        const operator = await operatorRepository.updatePassword(
           existing.id,
           hashSecret(password),
           mustChangePassword,
           Date.now()
         )
-        deleteSessionsForUser(existing.id)
+        await sessionRepository.deleteByUser(existing.id)
 
-        recordActivity("operator.password_set", {
-          operatorId: existing.id,
-          username: existing.username,
-          changedBy: operatorUsername(request),
-          mustChangePassword,
+        await logActivity({
+          eventType: "operator.password_set",
+          detail: {
+            operatorId: existing.id,
+            username: existing.username,
+            changedBy: await operatorUsername(request),
+            mustChangePassword,
+          },
         })
 
         return Response.json({ ok: true, operator })
@@ -188,15 +188,15 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
     },
   }
 
-  app["/api/activity"] = (request: Request) => {
-    if (!ensureOperator(request)) {
+  app["/api/activity"] = async (request: Request) => {
+    if (!(await ensureOperator(request))) {
       return UNAUTHORIZED()
     }
 
     const url = new URL(request.url)
     const limit = Number(url.searchParams.get("limit") || 100)
     return Response.json({
-      activity: listActivity(
+      activity: await activityLogRepository.listRecent(
         Number.isFinite(limit) ? Math.max(1, Math.min(limit, 500)) : 100
       ),
     })

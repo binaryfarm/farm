@@ -1,10 +1,5 @@
-import {
-  decryptValue,
-  deleteState,
-  encryptValue,
-  getControlPlaneState,
-  setControlPlaneState,
-} from "../db/db"
+import { decryptValue, encryptValue } from "../crypto"
+import { controlPlaneStateRepository } from "../db/system"
 
 export type OidcSettings = {
   enabled: boolean
@@ -24,9 +19,9 @@ export function normalizeOperatorEmail(email: string | null | undefined) {
   return normalized || null
 }
 
-export function emailMatchesOrgDomain(email: string | null | undefined) {
+export async function emailMatchesOrgDomain(email: string | null | undefined) {
   const normalizedEmail = normalizeOperatorEmail(email)
-  const domain = getOrgEmailDomain()
+  const domain = await getOrgEmailDomain()
   if (!normalizedEmail || !domain) {
     return false
   }
@@ -34,12 +29,12 @@ export function emailMatchesOrgDomain(email: string | null | undefined) {
   return normalizedEmail.endsWith(`@${domain}`)
 }
 
-export function getOrgEmailDomain() {
-  return normalizeEmailDomain(getControlPlaneState("org_email_domain"))
+export async function getOrgEmailDomain() {
+  return normalizeEmailDomain(await controlPlaneStateRepository.get("org_email_domain"))
 }
 
-export function getOidcSettings(): OidcSettings {
-  const encryptedSecret = getControlPlaneState("oidc_client_secret_encrypted")
+export async function getOidcSettings(): Promise<OidcSettings> {
+  const encryptedSecret = await controlPlaneStateRepository.get("oidc_client_secret_encrypted")
   let clientSecret: string | null = null
   if (encryptedSecret) {
     try {
@@ -50,16 +45,16 @@ export function getOidcSettings(): OidcSettings {
   }
 
   return {
-    enabled: getControlPlaneState("oidc_enabled") === "true",
-    issuer: getControlPlaneState("oidc_issuer") || "",
-    clientId: getControlPlaneState("oidc_client_id") || "",
+    enabled: await controlPlaneStateRepository.get("oidc_enabled") === "true",
+    issuer: await controlPlaneStateRepository.get("oidc_issuer") || "",
+    clientId: await controlPlaneStateRepository.get("oidc_client_id") || "",
     clientSecret,
-    scopes: getControlPlaneState("oidc_scopes") || "openid profile email",
+    scopes: await controlPlaneStateRepository.get("oidc_scopes") || "openid profile email",
   }
 }
 
-export function getOidcSettingsSnapshot() {
-  const settings = getOidcSettings()
+export async function getOidcSettingsSnapshot() {
+  const settings = await getOidcSettings()
   return {
     enabled: settings.enabled,
     issuer: settings.issuer,
@@ -69,18 +64,18 @@ export function getOidcSettingsSnapshot() {
   }
 }
 
-export function setOrgEmailDomain(domain: string | null) {
+export async function setOrgEmailDomain(domain: string | null) {
   const normalized = normalizeEmailDomain(domain)
   if (!normalized) {
-    deleteState("org_email_domain")
+    await controlPlaneStateRepository.remove("org_email_domain")
     return null
   }
 
-  setControlPlaneState("org_email_domain", normalized)
+  await controlPlaneStateRepository.set("org_email_domain", normalized)
   return normalized
 }
 
-export function setOidcSettings(input: {
+export async function setOidcSettings(input: {
   enabled?: boolean
   issuer?: string
   clientId?: string
@@ -88,42 +83,42 @@ export function setOidcSettings(input: {
   scopes?: string
 }) {
   if (input.enabled !== undefined) {
-    setControlPlaneState("oidc_enabled", input.enabled ? "true" : "false")
+    await controlPlaneStateRepository.set("oidc_enabled", input.enabled ? "true" : "false")
   }
 
   if (input.issuer !== undefined) {
     const issuer = input.issuer.trim()
     if (issuer) {
-      setControlPlaneState("oidc_issuer", issuer)
+      await controlPlaneStateRepository.set("oidc_issuer", issuer)
     } else {
-      deleteState("oidc_issuer")
+      await controlPlaneStateRepository.remove("oidc_issuer")
     }
   }
 
   if (input.clientId !== undefined) {
     const clientId = input.clientId.trim()
     if (clientId) {
-      setControlPlaneState("oidc_client_id", clientId)
+      await controlPlaneStateRepository.set("oidc_client_id", clientId)
     } else {
-      deleteState("oidc_client_id")
+      await controlPlaneStateRepository.remove("oidc_client_id")
     }
   }
 
   if (input.scopes !== undefined) {
     const scopes = input.scopes.trim()
     if (scopes) {
-      setControlPlaneState("oidc_scopes", scopes)
+      await controlPlaneStateRepository.set("oidc_scopes", scopes)
     } else {
-      deleteState("oidc_scopes")
+      await controlPlaneStateRepository.remove("oidc_scopes")
     }
   }
 
   if (input.clientSecret !== undefined) {
     const secret = input.clientSecret?.trim() || ""
     if (secret) {
-      setControlPlaneState("oidc_client_secret_encrypted", encryptValue(secret))
+      await controlPlaneStateRepository.set("oidc_client_secret_encrypted", encryptValue(secret))
     } else {
-      deleteState("oidc_client_secret_encrypted")
+      await controlPlaneStateRepository.remove("oidc_client_secret_encrypted")
     }
   }
 }

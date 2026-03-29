@@ -1,12 +1,8 @@
 import {
-  createHost,
-  deleteHost,
-  enrollRunnerForHost,
-  getHost,
-  getPersistedRunnerByHost,
-  recordActivity,
-  updateHost,
-} from "../db/db"
+  hostRepository,
+  runnerRepository,
+} from "../db/hosts"
+import { logActivity } from "../db/db"
 import { ensureOperator } from "../auth/session"
 import type { DockerCommand } from "../docker"
 import { hostSnapshot } from "../runtime/state"
@@ -22,15 +18,15 @@ import { UNAUTHORIZED } from "srv/auth/response"
 
 export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/hosts"] = {
-    GET: (request: Request) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: Request) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      return Response.json({ hosts: hostSnapshot(ctx.hostRuntime, ctx.localHostId) })
+      return Response.json({ hosts: await hostSnapshot(ctx.hostRuntime, ctx.localHostId) })
     },
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -48,8 +44,8 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const host = createHost(body)
-        ctx.publishDashboard({ type: "host-created", id: host?.id })
+        const host = await hostRepository.create(body)
+        await ctx.publishDashboard({ type: "host-created", id: host?.id })
         return Response.json({ ok: true, host })
       } catch (error) {
         return Response.json(
@@ -64,12 +60,12 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/hosts/:id"] = {
-    GET: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const host = hostSnapshot(ctx.hostRuntime, ctx.localHostId).find(
+      const host = (await hostSnapshot(ctx.hostRuntime, ctx.localHostId)).find(
         (entry) => entry.id === request.params.id
       )
       if (!host) {
@@ -79,7 +75,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
       return Response.json({ host })
     },
     PATCH: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -89,12 +85,12 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           ip: string
           sshKey?: string | null
         }
-        const host = updateHost(request.params.id, body)
+        const host = await hostRepository.updateHost(request.params.id, body)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
 
-        ctx.publishDashboard({ type: "host-updated", id: host.id })
+        await ctx.publishDashboard({ type: "host-updated", id: host.id })
         return Response.json({ ok: true, host })
       } catch (error) {
         return Response.json(
@@ -106,8 +102,8 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         )
       }
     },
-    DELETE: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    DELETE: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -118,25 +114,25 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         )
       }
 
-      const deleted = deleteHost(request.params.id)
+      const deleted = await hostRepository.remove(request.params.id)
       if (!deleted) {
         return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
       }
 
       ctx.hostRuntime.delete(request.params.id)
-      ctx.publishDashboard({ type: "host-deleted", id: request.params.id })
+      await ctx.publishDashboard({ type: "host-deleted", id: request.params.id })
       return Response.json({ ok: true })
     },
   }
 
   app["/api/hosts/:id/enroll"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
       try {
-        const host = getHost(request.params.id)
+        const host = await hostRepository.get(request.params.id)
         if (!host) {
           return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
         }
@@ -148,14 +144,14 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         const runnerId = body.runnerId?.trim() || `${request.params.id}-runner`
         const token = generateToken()
 
-        enrollRunnerForHost({
+        await runnerRepository.enrollForHost({
           id: runnerId,
           hostId: request.params.id,
           hostname: body.hostname?.trim() || host.name,
           tokenHash: hashSecret(token),
         })
 
-        const persisted = getPersistedRunnerByHost(request.params.id)
+        const persisted = await runnerRepository.findByHost(request.params.id)
         if (persisted) {
           const previous = ctx.hostRuntime.get(request.params.id)
           ctx.hostRuntime.set(request.params.id, {
@@ -176,7 +172,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           })
         }
 
-        ctx.publishDashboard({
+        await ctx.publishDashboard({
           type: "runner-enrolled",
           hostId: request.params.id,
           runnerId,
@@ -202,11 +198,11 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/hosts/:id/bootstrap"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const host = getHost(request.params.id)
+      const host = await hostRepository.get(request.params.id)
       if (!host) {
         return Response.json({ ok: false, error: "Host not found" }, { status: 404 })
       }
@@ -263,11 +259,11 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
             timeoutMs: 20_000,
           })
           if (result.verify.exitCode !== 0) {
-            recordActivity(
-              "host.bootstrap.failed",
-              { mode, sshUser, exitCode: result.verify.exitCode },
-              host.id
-            )
+            logActivity({
+              eventType: "host.bootstrap.failed",
+              detail: { mode, sshUser, exitCode: result.verify.exitCode },
+              hostId: host.id,
+            })
             return Response.json(
               {
                 ok: false,
@@ -277,18 +273,18 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
               { status: 400 }
             )
           }
-          recordActivity(
-            "host.bootstrap.verified",
-            { sshUser, exitCode: result.verify.exitCode },
-            host.id
-          )
+          logActivity({
+            eventType: "host.bootstrap.verified",
+            detail: { sshUser, exitCode: result.verify.exitCode },
+            hostId: host.id,
+          })
           return Response.json({ ok: true, mode, host, verify: result.verify })
         }
 
         const runnerId = body.runnerId?.trim() || `${request.params.id}-runner`
         const hostname = body.hostname?.trim() || host.name
         const token = generateToken()
-        enrollRunnerForHost({
+        runnerRepository.enrollForHost({
           id: runnerId,
           hostId: request.params.id,
           hostname,
@@ -305,9 +301,9 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         })
 
         const ok = Boolean(result.launch && result.launch.exitCode === 0)
-        recordActivity(
-          ok ? "host.bootstrap.completed" : "host.bootstrap.failed",
-          {
+        logActivity({
+          eventType: ok ? "host.bootstrap.completed" : "host.bootstrap.failed",
+          detail: {
             mode,
             sshUser,
             runnerId,
@@ -319,8 +315,8 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
             scriptExitCode: result.script?.exitCode ?? null,
             launchExitCode: result.launch?.exitCode ?? null,
           },
-          host.id
-        )
+          hostId: host.id,
+        })
 
         if (!ok) {
           return Response.json(
@@ -345,15 +341,15 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           bootstrap: result,
         })
       } catch (error) {
-        recordActivity(
-          "host.bootstrap.failed",
-          {
+        logActivity({
+          eventType: "host.bootstrap.failed",
+          detail: {
             mode: "install",
             error:
               error instanceof Error ? error.message : "Unable to bootstrap host",
           },
-          host.id
-        )
+          hostId: host.id,
+        })
         return Response.json(
           {
             ok: false,
@@ -368,7 +364,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/hosts/:id/commands"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
@@ -376,7 +372,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         const body = (await request.json()) as { command: DockerCommand }
         const result = await ctx.dispatchCommand(
           request.params.id,
-          ctx.resolveCommandSecrets(body.command)
+          await ctx.resolveCommandSecrets(body.command)
         )
         return Response.json({ ok: true, result })
       } catch (error) {

@@ -1,15 +1,6 @@
 import {
-  createManagedStack,
-  deleteManagedStack,
-  getManagedStack,
-  listManagedStackHistory,
-  listManagedStacks,
-  listManagedStacksBySilos,
-  listManagedStacksSummary,
-  markManagedStackDeployment,
-  rollbackManagedStack,
-  updateManagedStack,
-} from "../db/db"
+  managedStackRepository,
+} from "../db/stacks"
 import { ensureOperator, operatorContext, operatorUsername } from "../auth/session"
 import { docker } from "../docker"
 import { parseManagedStackPayload } from "../http/parse"
@@ -25,7 +16,7 @@ import type { AppContext, RouteMap, RoutedRequest } from "./types"
 import { UNAUTHORIZED } from "srv/auth/response"
 
 function stackRuntime(ctx: AppContext, stack: { hostId: string | null; name: string; id: string }) {
-  return flattenRuntimeContainers(ctx.hostRuntime, ctx.localHostId).filter(
+  return flattenRuntimeContainers(ctx.hostRuntime, ctx.localHostId).then((containers) => containers.filter(
     (container) => {
       const namespace =
         container.labels["com.docker.compose.project"] ||
@@ -36,42 +27,43 @@ function stackRuntime(ctx: AppContext, stack: { hostId: string | null; name: str
         (namespace === stack.name || namespace === stack.id)
       )
     }
-  )
+  ))
 }
 
 export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/stacks"] = {
-    GET: (request: Request) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: Request) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const auth = operatorContext(request)
+      const auth = await operatorContext(request)
       const isAdmin = auth?.user.role === "admin"
-      const silos = auth?.user.silos ?? []
-      const stacks = isAdmin || silos.length === 0
-        ? listManagedStacks()
-        : listManagedStacksBySilos(silos)
+      const silos = (auth?.user.silos ?? []).map((silo) => silo.id)
+      const stacks =
+        isAdmin || silos.length === 0
+          ? await managedStackRepository.list()
+          : await managedStackRepository.listBySilos(silos)
 
-      const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+      const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
       return Response.json({
-        stacks: stacks.map((stack) => ({
+        stacks: await Promise.all(stacks.map(async (stack) => ({
           ...toManagedStackResponse(stack, refs),
-          runtime: stackRuntime(ctx, stack),
-          history: listManagedStackHistory(stack.id),
-        })),
-        summary: listManagedStacksSummary(),
+          runtime: await stackRuntime(ctx, stack),
+          history: await managedStackRepository.listHistory(stack.id),
+        }))),
+        summary: await managedStackRepository.summary(),
         generatedAt: Date.now(),
       })
     },
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
       try {
         const payload = parseManagedStackPayload(await request.json())
-        const stack = createManagedStack({
+        const stack = await managedStackRepository.create({
           id: payload.id ?? undefined,
           name: payload.name ?? "",
           hostId: payload.hostId ?? undefined,
@@ -81,7 +73,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
           desiredStatus: payload.desiredStatus ?? undefined,
         })
 
-        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
           stack: stack ? toManagedStackResponse(stack, refs) : null,
@@ -100,33 +92,33 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/stacks/:id"] = {
-    GET: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      let stack = getManagedStack(request.params.id)
+      const stack = await managedStackRepository.get(request.params.id)
       if (!stack) {
         return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
-      const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+      const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
       return Response.json({
         stack: {
           ...toManagedStackResponse(stack, refs),
-          runtime: stackRuntime(ctx, stack),
-          history: listManagedStackHistory(stack.id),
+          runtime: await stackRuntime(ctx, stack),
+          history: await managedStackRepository.listHistory(stack.id),
         },
       })
     },
     PATCH: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
       try {
         const payload = parseManagedStackPayload(await request.json(), true)
-        const stack = updateManagedStack(request.params.id, {
+        const stack = await managedStackRepository.updateStack(request.params.id, {
           id: payload.id ?? undefined,
           name: payload.name ?? undefined,
           hostId: payload.hostId,
@@ -140,13 +132,13 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
           return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
         }
 
-        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
           stack: {
             ...toManagedStackResponse(stack, refs),
-            runtime: stackRuntime(ctx, stack),
-            history: listManagedStackHistory(stack.id),
+            runtime: await stackRuntime(ctx, stack),
+            history: await managedStackRepository.listHistory(stack.id),
           },
         })
       } catch (error) {
@@ -161,11 +153,11 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       }
     },
     DELETE: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      let stack = getManagedStack(request.params.id)
+      const stack = await managedStackRepository.get(request.params.id)
       if (!stack) {
         return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
@@ -185,28 +177,28 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         }
       }
 
-      deleteManagedStack(request.params.id)
+      await managedStackRepository.remove(request.params.id)
       return Response.json({ ok: true })
     },
   }
 
   app["/api/stacks/:id/deploy"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      let stack = getManagedStack(request.params.id)
+      let stack = await managedStackRepository.get(request.params.id)
       if (!stack) {
         return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
       const assignedHostId =
         stack.hostId ??
-        selectBestFitHost(ctx.hostRuntime, ctx.localHostId)?.id ??
+        (await selectBestFitHost(ctx.hostRuntime, ctx.localHostId))?.id ??
         null
       if (assignedHostId && assignedHostId !== stack.hostId) {
-        const updated = updateManagedStack(request.params.id, {
+        const updated = await managedStackRepository.updateStack(request.params.id, {
           hostId: assignedHostId,
         })
         if (updated) {
@@ -222,32 +214,32 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         )
       }
 
-      const username = operatorUsername(request)
+      const username = await operatorUsername(request)
       try {
         const result = await ctx.dispatchCommand(
           hostId,
-          ctx.resolveCommandSecrets(buildStackDeployCommand(stack))
+          await ctx.resolveCommandSecrets(await buildStackDeployCommand(stack))
         )
-        const deployed = markManagedStackDeployment(request.params.id, {
+        const deployed = await managedStackRepository.markDeployment(request.params.id, {
           deployedAt: Date.now(),
           lastDeployError: null,
           lastDeployedBy: username,
           historyReason: "deployed",
         })
-        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
           result,
           stack: deployed
             ? {
               ...toManagedStackResponse(deployed, refs),
-              runtime: stackRuntime(ctx, deployed),
-              history: listManagedStackHistory(deployed.id),
+              runtime: await stackRuntime(ctx, deployed),
+              history: await managedStackRepository.listHistory(deployed.id),
             }
             : null,
         })
       } catch (error) {
-        markManagedStackDeployment(request.params.id, {
+        await managedStackRepository.markDeployment(request.params.id, {
           lastDeployError:
             error instanceof Error ? error.message : "Unable to deploy stack",
           lastDeployedBy: username,
@@ -266,16 +258,16 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/stacks/:id/save-and-deploy"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) return UNAUTHORIZED()
+      if (!(await ensureOperator(request))) return UNAUTHORIZED()
 
-      let stack = getManagedStack(request.params.id)
+      let stack = await managedStackRepository.get(request.params.id)
       if (!stack) {
         return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
       try {
         const payload = parseManagedStackPayload(await request.json(), true)
-        const saved = updateManagedStack(request.params.id, {
+        const saved = await managedStackRepository.updateStack(request.params.id, {
           composeYaml: payload.composeYaml ?? undefined,
           env: payload.env ?? undefined,
           secretEnv: payload.secretEnv ?? undefined,
@@ -296,10 +288,10 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
 
       const assignedHostId =
         stack.hostId ??
-        selectBestFitHost(ctx.hostRuntime, ctx.localHostId)?.id ??
+        (await selectBestFitHost(ctx.hostRuntime, ctx.localHostId))?.id ??
         null
       if (assignedHostId && assignedHostId !== stack.hostId) {
-        const updated = updateManagedStack(request.params.id, { hostId: assignedHostId })
+        const updated = await managedStackRepository.updateStack(request.params.id, { hostId: assignedHostId })
         if (updated) {
           stack = updated
         }
@@ -312,32 +304,32 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         )
       }
 
-      const username = operatorUsername(request)
+      const username = await operatorUsername(request)
       try {
         const result = await ctx.dispatchCommand(
           stack.hostId,
-          ctx.resolveCommandSecrets(buildStackDeployCommand(stack))
+          await ctx.resolveCommandSecrets(await buildStackDeployCommand(stack))
         )
-        const deployed = markManagedStackDeployment(request.params.id, {
+        const deployed = await managedStackRepository.markDeployment(request.params.id, {
           deployedAt: Date.now(),
           lastDeployError: null,
           lastDeployedBy: username,
           historyReason: "deployed",
         })
-        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
           result,
           stack: deployed
             ? {
               ...toManagedStackResponse(deployed, refs),
-              runtime: stackRuntime(ctx, deployed),
-              history: listManagedStackHistory(deployed.id),
+              runtime: await stackRuntime(ctx, deployed),
+              history: await managedStackRepository.listHistory(deployed.id),
             }
             : null,
         })
       } catch (error) {
-        markManagedStackDeployment(request.params.id, {
+        await managedStackRepository.markDeployment(request.params.id, {
           lastDeployError:
             error instanceof Error ? error.message : "Unable to deploy stack",
           lastDeployedBy: username,
@@ -355,30 +347,30 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/stacks/:id/history"] = {
-    GET: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const stack = getManagedStack(request.params.id)
+      const stack = await managedStackRepository.get(request.params.id)
       if (!stack) {
         return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
       return Response.json({
         stackId: stack.id,
-        history: listManagedStackHistory(stack.id),
+        history: await managedStackRepository.listHistory(stack.id),
       })
     },
   }
 
   app["/api/stacks/:id/rollback"] = {
     POST: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const stack = getManagedStack(request.params.id)
+      const stack = await managedStackRepository.get(request.params.id)
       if (!stack) {
         return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
@@ -386,8 +378,8 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       const body = (await request.json().catch(() => ({}))) as {
         historyId?: number
       }
-      const username = operatorUsername(request)
-      const restored = rollbackManagedStack(
+      const username = await operatorUsername(request)
+      const restored = await managedStackRepository.rollback(
         stack.id,
         typeof body.historyId === "number" ? body.historyId : undefined,
         username
@@ -400,28 +392,28 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       try {
         const result = await ctx.dispatchCommand(
           restored.hostId,
-          ctx.resolveCommandSecrets(buildStackDeployCommand(restored))
+          await ctx.resolveCommandSecrets(await buildStackDeployCommand(restored))
         )
-        const deployed = markManagedStackDeployment(restored.id, {
+        const deployed = await managedStackRepository.markDeployment(restored.id, {
           deployedAt: Date.now(),
           lastDeployError: null,
           lastDeployedBy: username,
           historyReason: "rollback",
         })
-        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
           result,
           stack: deployed
             ? {
               ...toManagedStackResponse(deployed, refs),
-              runtime: stackRuntime(ctx, deployed),
-              history: listManagedStackHistory(deployed.id),
+              runtime: await stackRuntime(ctx, deployed),
+              history: await managedStackRepository.listHistory(deployed.id),
             }
             : null,
         })
       } catch (error) {
-        markManagedStackDeployment(restored.id, {
+        await managedStackRepository.markDeployment(restored.id, {
           lastDeployError:
             error instanceof Error ? error.message : "Unable to roll back stack",
           lastDeployedBy: username,

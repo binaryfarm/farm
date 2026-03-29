@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
-import { db, recordActivity } from "./db"
+import { logActivity } from "./activity"
+import { db } from "./db"
 
 export type SwarmRow = {
   id: string
@@ -123,10 +124,14 @@ export function createSwarm(input: SwarmInput) {
     now
   )
 
-  recordActivity("swarm.created", {
-    swarmId: input.swarmId ?? null,
-    advertiseAddr: input.advertiseAddr ?? null,
-  }, input.managerHostId)
+  logActivity({
+    eventType: "swarm.created",
+    detail: {
+      swarmId: input.swarmId ?? null,
+      advertiseAddr: input.advertiseAddr ?? null,
+    },
+    hostId: input.managerHostId,
+  })
 
   return getSwarm(id)
 }
@@ -173,10 +178,14 @@ export function updateSwarm(id: string, input: SwarmUpdateInput) {
     id
   )
 
-  recordActivity("swarm.updated", {
-    swarmId: next.swarmId,
-    advertiseAddr: next.advertiseAddr,
-  }, next.managerHostId)
+  logActivity({
+    eventType: "swarm.updated",
+    detail: {
+      swarmId: next.swarmId,
+      advertiseAddr: next.advertiseAddr,
+    },
+    hostId: next.managerHostId,
+  })
 
   return getSwarm(id)
 }
@@ -188,9 +197,13 @@ export function deleteSwarm(id: string) {
   }
 
   deleteSwarmStmt.run(id)
-  recordActivity("swarm.deleted", {
-    swarmId: current.swarmId,
-    advertiseAddr: current.advertiseAddr,
-  }, current.managerHostId)
+  logActivity({
+    eventType: "swarm.deleted",
+    detail: {
+      swarmId: current.swarmId,
+      advertiseAddr: current.advertiseAddr,
+    },
+    hostId: current.managerHostId,
+  })
   return true
 }

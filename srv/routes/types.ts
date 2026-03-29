@@ -1,5 +1,5 @@
 import type { DockerCommand } from "../docker"
-import type { ManagedDesiredStatus } from "../db/db"
+import type { ManagedDesiredStatus } from "../db/apps"
 import type { HostRuntimeState } from "../runtime/state"
 
 export type SocketData =
@@ -26,11 +26,11 @@ export type RoutedRequest = Request & { params: Record<string, string> }
 export type AppContext = {
   hostRuntime: HostRuntimeMap
   pendingCommands: PendingCommandsMap
-  publishDashboard: (event?: unknown) => void
+  publishDashboard: (event?: unknown) => void | Promise<void>
   dispatchCommand: (hostId: string, command: DockerCommand) => Promise<unknown>
-  resolveCommandSecrets: (command: DockerCommand) => DockerCommand
+  resolveCommandSecrets: (command: DockerCommand) => Promise<DockerCommand>
   localHostId: string
-  isAdminOperator: (request: Request) => boolean
+  isAdminOperator: (request: Request) => Promise<boolean>
   requestIsSecure: (request: Request) => boolean
   serializeCookie: (
     name: string,

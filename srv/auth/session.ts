@@ -33,9 +33,9 @@ function hasValidCsrf(request: Request) {
   return Boolean(cookieToken && headerToken && cookieToken === headerToken)
 }
 
-export function ensureOperator(request: Request) {
+export async function ensureOperator(request: Request) {
   const token = readBearerToken(request)
-  const auth = verifySessionToken(token)
+  const auth = await verifySessionToken(token)
   if (!auth) {
     return false
   }
@@ -47,15 +47,15 @@ export function ensureOperator(request: Request) {
   return hasValidCsrf(request)
 }
 
-export function operatorContext(request: Request) {
+export async function operatorContext(request: Request) {
   const token = readBearerToken(request)
-  return verifySessionToken(token)
+  return await verifySessionToken(token)
 }
 
-export function operatorUsername(request: Request) {
-  return operatorContext(request)?.user.username ?? null
+export async function operatorUsername(request: Request) {
+  return (await operatorContext(request))?.user.username ?? null
 }
 
-export function operatorRole(request: Request) {
-  return operatorContext(request)?.user.role ?? null
+export async function operatorRole(request: Request) {
+  return (await operatorContext(request))?.user.role ?? null
 }

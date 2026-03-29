@@ -1,6 +1,6 @@
 import { createPublicKey, randomUUID, verify as verifySignature } from "node:crypto"
 
-import { decryptValue, encryptValue } from "../db/db"
+import { decryptValue, encryptValue } from "../crypto"
 import { getOidcSettings } from "./config"
 
 export const OIDC_STATE_COOKIE_NAME = "bf_oidc_state"
@@ -171,8 +171,8 @@ async function verifyIdToken(input: {
   return claims
 }
 
-export function oidcConfigured() {
-  const settings = getOidcSettings()
+export async function oidcConfigured() {
+  const settings = await getOidcSettings()
   return Boolean(
     settings.enabled &&
     settings.issuer &&
@@ -182,7 +182,7 @@ export function oidcConfigured() {
 }
 
 export async function buildOidcAuthorizationRedirect(request: Request) {
-  const settings = getOidcSettings()
+  const settings = await getOidcSettings()
   if (!settings.enabled || !settings.issuer || !settings.clientId || !settings.clientSecret) {
     throw new Error("OIDC is not fully configured")
   }
@@ -217,7 +217,7 @@ export async function completeOidcAuthentication(input: {
   request: Request
   cookieValue: string | null | undefined
 }) {
-  const settings = getOidcSettings()
+  const settings = await getOidcSettings()
   if (!settings.enabled || !settings.issuer || !settings.clientId || !settings.clientSecret) {
     throw new Error("OIDC is not fully configured")
   }

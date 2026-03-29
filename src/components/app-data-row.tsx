@@ -82,6 +82,13 @@ function parseImageSha(image: string): string | null {
 // ─── State pill ──────────────────────────────────────────────────────────────
 
 function StatePill({ app }: { app: AppRow }) {
+  if (app.managedByStack) {
+    return (
+      <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs">
+        stack
+      </Badge>
+    )
+  }
   if (!app.managed) {
     return (
       <Badge variant="secondary" className="rounded-none px-1.5 py-0 text-xs">
@@ -154,7 +161,7 @@ export function AppDataRow({
         <div
           className="h-full min-h-[2.75rem] w-1"
           style={{
-            backgroundColor: app.managed
+            backgroundColor: app.managed || app.managedByStack
               ? (swatchColor ?? "#06b6d4")
               : "transparent",
           }}
@@ -280,6 +287,7 @@ export function AppDataRow({
               ) : null}
               <DropdownMenuSeparator />
               <DropdownMenuItem
+                disabled={app.managedByStack}
                 className="text-destructive focus:text-destructive"
                 onClick={() => callbacks.onDelete(app.id)}
               >
@@ -314,7 +322,8 @@ function NamespaceGroupHeader({
   const stopped = apps.filter(
     (a) => a.managed && a.desiredStatus === "stopped"
   ).length
-  const unmanaged = apps.filter((a) => !a.managed).length
+  const stackManaged = apps.filter((a) => a.managedByStack).length
+  const unmanaged = apps.filter((a) => !a.managed && !a.managedByStack).length
   const hosts = Array.from(new Set(apps.map((a) => a.hostName).filter(Boolean)))
 
   return (
@@ -339,6 +348,9 @@ function NamespaceGroupHeader({
           ) : null}
           {unmanaged > 0 ? (
             <span className="text-muted-foreground">{unmanaged} unmanaged</span>
+          ) : null}
+          {stackManaged > 0 ? (
+            <span className="text-muted-foreground">{stackManaged} stack</span>
           ) : null}
           {hosts.length > 0 ? (
             <span className="text-muted-foreground">{hosts.join(", ")}</span>

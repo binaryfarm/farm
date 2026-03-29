@@ -8,12 +8,9 @@ import { getOidcSettingsSnapshot, getOrgEmailDomain } from "../auth/config"
 import { completeOidcAuthentication, OIDC_STATE_COOKIE_NAME, oidcConfigured, buildOidcAuthorizationRedirect, readOidcErrorMessage } from "../auth/oidc"
 import { ensureOperator, operatorContext } from "../auth/session"
 import {
-  deleteSessionsForUser,
-  getOperatorAuthById,
-  getOperatorByEmail,
-  updateOperatorOidcSubject,
-  updateOperatorPassword,
-} from "../db/db"
+  operatorRepository,
+  sessionRepository,
+} from "../db/users"
 
 import {
   CSRF_COOKIE_NAME,
@@ -49,7 +46,7 @@ function readCookie(request: Request, name: string) {
 function authSuccessResponse(
   request: Request,
   ctx: AppContext,
-  sessionPayload: ReturnType<typeof issueSessionToken>,
+  sessionPayload: Awaited<ReturnType<typeof issueSessionToken>>,
   redirectTo?: string
 ) {
   const csrfToken = generateToken(24)
@@ -111,11 +108,11 @@ function validateNewPassword(password: string) {
 
 export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/auth/options"] = {
-    GET: () =>
+    GET: async () =>
       Response.json({
         local: { enabled: true },
-        oidc: getOidcSettingsSnapshot(),
-        orgEmailDomain: getOrgEmailDomain(),
+        oidc: await getOidcSettingsSnapshot(),
+        orgEmailDomain: await getOrgEmailDomain(),
       }),
   }
 
@@ -154,14 +151,18 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const operator = verifyOperatorCredentials(username, password)
+        const operator = await verifyOperatorCredentials(username, password)
         if (!operator) {
           recordFailedLogin(throttleKey)
           return FORBIDDEN("Invalid username or password")
         }
 
         clearFailedLogins(throttleKey)
-        return authSuccessResponse(request, ctx, issueSessionToken(operator.id))
+        return authSuccessResponse(
+          request,
+          ctx,
+          await issueSessionToken(operator.id)
+        )
       } catch (error) {
         return Response.json(
           {
@@ -175,8 +176,8 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
     },
   }
 
-  app["/api/auth/me"] = (request: Request) => {
-    const auth = operatorContext(request)
+  app["/api/auth/me"] = async (request: Request) => {
+    const auth = await operatorContext(request)
     if (!auth) {
       return UNAUTHORIZED()
     }
@@ -197,11 +198,11 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
 
   app["/api/auth/password"] = {
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const auth = verifySessionToken(readBearerToken(request))
+      const auth = await verifySessionToken(readBearerToken(request))
       if (!auth) {
         return UNAUTHORIZED()
       }
@@ -231,7 +232,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const operator = getOperatorAuthById(auth.user.id)
+        const operator = await operatorRepository.getAuth(auth.user.id)
         if (!operator || !operator.localAuthEnabled) {
           return FORBIDDEN("Local login not enabled, please contact your administrator")
         }
@@ -240,15 +241,19 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
           return FORBIDDEN("Incorrect password")
         }
 
-        updateOperatorPassword(
+        await operatorRepository.updatePassword(
           auth.user.id,
           hashSecret(newPassword),
           false,
           Date.now()
         )
-        deleteSessionsForUser(auth.user.id)
+        await sessionRepository.deleteByUser(auth.user.id)
 
-        return authSuccessResponse(request, ctx, issueSessionToken(auth.user.id))
+        return authSuccessResponse(
+          request,
+          ctx,
+          await issueSessionToken(auth.user.id)
+        )
       } catch (error) {
         return Response.json(
           {
@@ -291,7 +296,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/auth/oidc/callback"] = {
     GET: async (request: Request) => {
       try {
-        if (!oidcConfigured()) {
+        if (!(await oidcConfigured())) {
           return Response.json({ ok: false, error: "OIDC is not configured" }, { status: 400 })
         }
 
@@ -304,7 +309,7 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
           return Response.json({ ok: false, error: "OIDC identity must include a verified email" }, { status: 403 })
         }
 
-        const user = getOperatorByEmail(result.email)
+        const user = await operatorRepository.findByEmail(result.email)
         if (!user) {
           return Response.json({ ok: false, error: "Account not found" }, { status: 403 })
         }
@@ -313,11 +318,11 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
           return Response.json({ ok: false, error: "Invalid OIDC Subject" }, { status: 403 })
         }
 
-        updateOperatorOidcSubject(user.id, result.sub, Date.now())
+        await operatorRepository.updateOidcSubject(user.id, result.sub, Date.now())
         return authSuccessResponse(
           request,
           ctx,
-          issueSessionToken(user.id),
+          await issueSessionToken(user.id),
           result.redirectTo
         )
       } catch (error) {
@@ -328,13 +333,13 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/auth/logout"] = {
-    POST: (request: Request) => {
+    POST: async (request: Request) => {
       const token = readBearerToken(request)
       if (!token) {
         return UNAUTHORIZED()
       }
 
-      revokeSessionToken(token)
+      await revokeSessionToken(token)
 
       const headers = new Headers()
       const secure = ctx.requestIsSecure(request)
@@ -369,10 +374,10 @@ export function registerAuthRoutes(app: RouteMap, ctx: AppContext) {
     },
   }
 
-  function logoutAndRedirect(request: Request) {
+  async function logoutAndRedirect(request: Request) {
     const token = readBearerToken(request) || readCookie(request, SESSION_COOKIE_NAME)
     if (token) {
-      revokeSessionToken(token)
+      await revokeSessionToken(token)
     }
 
     const secure = ctx.requestIsSecure(request)

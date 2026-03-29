@@ -1,10 +1,6 @@
 import {
-  createManagedModel,
-  deleteManagedModel,
-  getManagedModel,
-  listManagedModels,
-  updateManagedModel,
-} from "../db/db"
+  managedModelRepository,
+} from "../db/models"
 import { ensureOperator } from "../auth/session"
 
 import {
@@ -17,16 +13,16 @@ import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 
 export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/models"] = {
-    GET: (request: Request) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: Request) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      const models = listManagedModels().map((model) =>
+      const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
+      const models = (await managedModelRepository.list()).map((model) =>
         toManagedModelResponse(model, refs)
       )
-      const inferredModels = inferModelsFromApps(ctx.hostRuntime, ctx.localHostId)
+      const inferredModels = await inferModelsFromApps(ctx.hostRuntime, ctx.localHostId)
       return Response.json({
         models,
         inferredModels,
@@ -43,11 +39,11 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
       })
     },
     POST: async (request: Request) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN("Admin access required")
       }
 
@@ -69,8 +65,8 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
           )
         }
 
-        const model = createManagedModel(body)
-        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        const model = await managedModelRepository.create(body)
+        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
           model: model ? toManagedModelResponse(model, refs) : null,
@@ -89,25 +85,25 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/models/:id"] = {
-    GET: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    GET: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const model = getManagedModel(request.params.id)
+      const model = await managedModelRepository.get(request.params.id)
       if (!model) {
         return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
       }
 
-      const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+      const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
       return Response.json({ model: toManagedModelResponse(model, refs) })
     },
     PATCH: async (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN("Admin access required")
       }
 
@@ -121,12 +117,12 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
           stackId?: string | null
           source?: string | null
         }
-        const model = updateManagedModel(request.params.id, body)
+        const model = await managedModelRepository.updateModel(request.params.id, body)
         if (!model) {
           return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
         }
 
-        const refs = hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({ ok: true, model: toManagedModelResponse(model, refs) })
       } catch (error) {
         return Response.json(
@@ -139,16 +135,16 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
         )
       }
     },
-    DELETE: (request: RoutedRequest) => {
-      if (!ensureOperator(request)) {
+    DELETE: async (request: RoutedRequest) => {
+      if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!ctx.isAdminOperator(request)) {
+      if (!(await ctx.isAdminOperator(request))) {
         return FORBIDDEN("Admin access required")
       }
 
-      const deleted = deleteManagedModel(request.params.id)
+      const deleted = await managedModelRepository.remove(request.params.id)
       if (!deleted) {
         return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
       }

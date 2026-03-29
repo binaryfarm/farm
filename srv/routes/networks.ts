@@ -5,12 +5,12 @@ import { flattenRuntimeNetworks } from "../runtime/state"
 import type { AppContext, RouteMap } from "./types"
 
 export function registerNetworksRoutes(app: RouteMap, ctx: AppContext) {
-  app["/api/networks"] = (request: Request) => {
-    if (!ensureOperator(request)) {
+  app["/api/networks"] = async (request: Request) => {
+    if (!(await ensureOperator(request))) {
       return UNAUTHORIZED()
     }
 
-    const networks = flattenRuntimeNetworks(ctx.hostRuntime, ctx.localHostId)
+    const networks = await flattenRuntimeNetworks(ctx.hostRuntime, ctx.localHostId)
     return Response.json({
       networks,
       summary: {

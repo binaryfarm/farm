@@ -1,5 +1,7 @@
+import Editor from "@monaco-editor/react"
 import { RiAddLine, RiRefreshLine } from "@remixicon/react"
 import { useContext, useEffect, useMemo, useState } from "react"
+import { useNavigate } from "react-router-dom"
 
 import { StackDataTable } from "@/components/stack-data-row"
 import { SiloContext } from "@/layouts/app-layout"
@@ -29,14 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Textarea } from "@/components/ui/textarea"
 import {
   createManagedStackRecord,
   deleteManagedStackRecord,
@@ -62,6 +57,7 @@ type StackDraft = {
 type BusyAction = "save" | "deploy" | "toggle" | "delete" | null
 
 export function StacksPage() {
+  const navigate = useNavigate()
   const { activeSilo } = useContext(SiloContext)
   const { activeSubsection, navigateSubsection } =
     useSectionRouteState("stacks")
@@ -208,6 +204,7 @@ export function StacksPage() {
       }
 
       setDialogOpen(false)
+      navigateSubsection("/stacks", { replace: true })
       setName("")
       setComposeYaml("services:\n  app:\n    image: nginx:alpine")
       setDesiredStatus("running")
@@ -408,6 +405,7 @@ export function StacksPage() {
           stackStatusFilter={stackStatusFilter}
           stackHostFilter={stackHostFilter}
           onOpen={(id) => setFocusedStackId(id)}
+          onOpenApp={(id) => navigate(`/apps?appId=${encodeURIComponent(id)}`)}
           onSaveAndDeploy={(id) => void handleSaveAndDeploy(id)}
           onEdit={(id) => setSelectedStackId(id)}
           onDeploy={(id) => void handleDeployStack(id)}
@@ -496,12 +494,23 @@ export function StacksPage() {
             <Field>
               <FieldLabel htmlFor="stack-compose">Compose YAML</FieldLabel>
               <FieldContent>
-                <Textarea
-                  id="stack-compose"
-                  className="min-h-60"
-                  value={composeYaml}
-                  onChange={(event) => setComposeYaml(event.target.value)}
-                />
+                <div className="overflow-hidden rounded-none border border-border">
+                  <Editor
+                    height="240px"
+                    language="yaml"
+                    theme="vs-dark"
+                    value={composeYaml}
+                    onChange={(value) => setComposeYaml(value ?? "")}
+                    options={{
+                      minimap: { enabled: false },
+                      fontSize: 12,
+                      lineNumbers: "off",
+                      scrollBeyondLastLine: false,
+                      wordWrap: "on",
+                      tabSize: 2,
+                    }}
+                  />
+                </div>
                 <FieldDescription>
                   Model the full compose group here. On deploy, Binary Farm
                   picks the best-fit online host.
@@ -531,7 +540,7 @@ export function StacksPage() {
         </DialogContent>
       </Dialog>
 
-      <Sheet
+      <Dialog
         open={Boolean(selectedStack)}
         onOpenChange={(open) => {
           if (!open) {
@@ -539,15 +548,20 @@ export function StacksPage() {
           }
         }}
       >
-        <SheetContent className="w-full sm:max-w-2xl">
-          <SheetHeader>
-            <SheetTitle>{selectedStack?.name ?? "Stack details"}</SheetTitle>
-          </SheetHeader>
+        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-5xl">
+          <DialogHeader>
+            <DialogTitle>{selectedStack?.name ?? "Edit stack"}</DialogTitle>
+            <DialogDescription>
+              Edit the saved draft, review deployment history, and ship when the
+              stack is ready.
+            </DialogDescription>
+          </DialogHeader>
           {selectedStack && draft ? (
-            <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 pt-0">
+            <div className="grid gap-6 py-2 lg:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.85fr)]">
+              <div className="space-y-4">
               <div className="flex flex-wrap gap-2">
                 <Badge variant="secondary" className="rounded-none">
-                  {selectedStack.deploymentState}
+                  {selectedStack.draftStatus}
                 </Badge>
                 <Badge variant="outline" className="rounded-none capitalize">
                   {draft.desiredStatus}
@@ -607,22 +621,65 @@ export function StacksPage() {
                     Compose YAML
                   </FieldLabel>
                   <FieldContent>
-                    <Textarea
-                      id="edit-stack-compose"
-                      className="min-h-64"
-                      value={draft.composeYaml}
-                      onChange={(event) =>
-                        setDraft({ ...draft, composeYaml: event.target.value })
-                      }
-                    />
+                    <div className="overflow-hidden rounded-none border border-border">
+                      <Editor
+                        height="448px"
+                        language="yaml"
+                        theme="vs-dark"
+                        value={draft.composeYaml}
+                        onChange={(value) =>
+                          setDraft({ ...draft, composeYaml: value ?? "" })
+                        }
+                        options={{
+                          minimap: { enabled: false },
+                          fontSize: 12,
+                          lineNumbers: "off",
+                          scrollBeyondLastLine: false,
+                          wordWrap: "on",
+                          tabSize: 2,
+                        }}
+                      />
+                    </div>
                     <FieldDescription>
-                      Edit the desired compose spec directly. Use the history
-                      panel below to deploy or roll back a release.
+                      Edit the saved draft directly. Use Save draft to stage it,
+                      Save & Deploy to commit and ship it, or Rollback to abort
+                      to a previous deployed state.
                     </FieldDescription>
                   </FieldContent>
                 </Field>
               </FieldGroup>
 
+              <DialogFooter className="gap-2 sm:justify-start">
+                <Button
+                  variant="outline"
+                  className="rounded-none"
+                  onClick={() => setSelectedStackId(null)}
+                >
+                  Close
+                </Button>
+                <Button
+                  variant="outline"
+                  className="rounded-none"
+                  onClick={() => void handleSave()}
+                  disabled={
+                    busyAction === "save" ||
+                    !draft.name.trim() ||
+                    !draft.composeYaml.trim()
+                  }
+                >
+                  {busyAction === "save" ? "Saving..." : "Save draft"}
+                </Button>
+                <Button
+                  className="rounded-none"
+                  onClick={() => void handleSaveAndDeploy(selectedStack.id)}
+                  disabled={busyAction === "deploy" || !draft.composeYaml.trim()}
+                >
+                  {busyAction === "deploy" ? "Deploying..." : "Save & Deploy"}
+                </Button>
+              </DialogFooter>
+              </div>
+
+              <div className="space-y-4">
               <div className="grid gap-3 rounded-none border border-border bg-background p-4 text-sm">
                 <RowPair
                   label="Services"
@@ -647,10 +704,6 @@ export function StacksPage() {
                 />
               </div>
 
-              <pre className="max-h-48 overflow-auto rounded-none border border-border bg-background p-4 text-xs text-foreground">
-                <code>{selectedStack.composePreview}</code>
-              </pre>
-
               <div className="grid gap-2 sm:grid-cols-2">
                 <Button
                   variant="outline"
@@ -659,18 +712,6 @@ export function StacksPage() {
                   disabled={busyAction === "deploy"}
                 >
                   {busyAction === "deploy" ? "Deploying..." : "Deploy"}
-                </Button>
-                <Button
-                  variant="outline"
-                  className="rounded-none"
-                  onClick={() => void handleSave()}
-                  disabled={
-                    busyAction === "save" ||
-                    !draft.name.trim() ||
-                    !draft.composeYaml.trim()
-                  }
-                >
-                  {busyAction === "save" ? "Saving..." : "Save changes"}
                 </Button>
                 <Button
                   variant="outline"
@@ -758,10 +799,11 @@ export function StacksPage() {
                   </p>
                 )}
               </div>
+              </div>
             </div>
           ) : null}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(deleteTargetId)}
@@ -807,6 +849,7 @@ function StacksContent({
   stackStatusFilter,
   stackHostFilter,
   onOpen,
+  onOpenApp,
   onSaveAndDeploy,
   onEdit,
   onDeploy,
@@ -826,6 +869,7 @@ function StacksContent({
   stackStatusFilter: "all" | "running" | "stopped"
   stackHostFilter: string
   onOpen: (id: string | null) => void
+  onOpenApp: (id: string) => void
   onSaveAndDeploy: (id: string) => void
   onEdit: (id: string) => void
   onDeploy: (id: string) => void
@@ -922,6 +966,7 @@ function StacksContent({
               focusedId={focusedStackId}
               callbacks={{
                 onOpen,
+                onOpenApp,
                 onSaveAndDeploy,
                 onEdit,
                 onDeploy,

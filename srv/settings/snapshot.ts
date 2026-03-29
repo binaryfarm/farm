@@ -1,12 +1,12 @@
-import { getControlPlaneState } from "../db/db"
+import { controlPlaneStateRepository } from "../db/system"
 import { getOidcSettingsSnapshot, getOrgEmailDomain } from "../auth/config"
 
 export function buildSettingsSnapshot(origin: string, localHostId: string) {
   return {
     environment: process.env.ENVIRONMENT || "local",
-    managementPlaneUrl: getControlPlaneState("management_plane_url") || origin,
-    runnerSecretKeyConfigured: Boolean(getControlPlaneState("control_plane_key")),
-    clusterName: getControlPlaneState("cluster_name") || "Binary Farm",
+    managementPlaneUrl: controlPlaneStateRepository.get("management_plane_url") || origin,
+    runnerSecretKeyConfigured: Boolean(controlPlaneStateRepository.get("control_plane_key")),
+    clusterName: controlPlaneStateRepository.get("cluster_name") || "Binary Farm",
     orgEmailDomain: getOrgEmailDomain(),
     oidc: getOidcSettingsSnapshot(),
     localHostId,

@@ -69,6 +69,7 @@ function stackSwatchColor(stack: StackRow): string {
 
 export type StackRowCallbacks = {
   onOpen: (id: string) => void
+  onOpenApp: (id: string) => void
   onSaveAndDeploy: (id: string) => void
   onDeploy: (id: string) => void
   onToggle: (id: string) => void
@@ -207,7 +208,24 @@ export function StackDataRow({
           <td />
           <td colSpan={3} className="px-3 pb-3 pt-1">
             <div className="space-y-3">
-              <div className="space-y-1">
+              <div className="space-y-2">
+                {stack.apps.length > 0 ? (
+                  <div className="space-y-1">
+                    {stack.apps.map((app) => (
+                      <button
+                        key={app.id}
+                        type="button"
+                        className="flex w-full items-center gap-2 text-left text-xs transition-colors hover:text-foreground"
+                        onClick={() => callbacks.onOpenApp(app.id)}
+                      >
+                        <span className="text-foreground">{app.name}</span>
+                        <span className="font-mono text-muted-foreground">
+                          {app.image}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 {hasObservedContainers ? (
                   stack.containers.map((container) => {
                     const statusText = container.status.toLowerCase()
@@ -218,13 +236,21 @@ export function StackDataRow({
 
                     return (
                       <div
-                        key={`${stack.id}:${container.name}:${container.image}`}
+                        key={`${stack.id}:${container.id}`}
                         className="flex items-center gap-2 text-xs"
                       >
                         <span
                           className={`size-1.5 rounded-full ${isRunning ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
                         />
-                        <span className="text-foreground">{container.name}</span>
+                        <button
+                          type="button"
+                          className="text-foreground hover:underline"
+                          onClick={() =>
+                            callbacks.onOpenApp(`runtime:${container.id}`)
+                          }
+                        >
+                          {container.name}
+                        </button>
                         <span className="font-mono text-muted-foreground">
                           {container.image}
                         </span>

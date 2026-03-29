@@ -1,4 +1,5 @@
-import { db, recordActivity } from "./db"
+import { logActivity } from "./activity"
+import { db } from "./db"
 
 export type RegistryRepositoryRow = {
   name: string
@@ -400,11 +401,14 @@ export function putRegistryManifest(input: {
     upsertTagStmt.run(input.repository, input.tag.trim(), input.digest, now, now)
   }
 
-  recordActivity("registry.manifest.put", {
-    repository: input.repository,
-    digest: input.digest,
-    tag: input.tag ?? null,
-    source: input.source ?? "local",
+  logActivity({
+    eventType: "registry.manifest.put",
+    detail: {
+      repository: input.repository,
+      digest: input.digest,
+      tag: input.tag ?? null,
+      source: input.source ?? "local",
+    },
   })
 
   return getRegistryManifestByDigest(input.repository, input.digest)

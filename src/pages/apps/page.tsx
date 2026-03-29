@@ -1,5 +1,7 @@
+import Editor from "@monaco-editor/react"
 import { RiAddLine, RiRefreshLine } from "@remixicon/react"
 import { useContext, useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 
 import { PageShell } from "@/components/page-shell"
 import { StatGrid } from "@/components/stat-grid"
@@ -36,7 +38,6 @@ import {
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Textarea } from "@/components/ui/textarea"
 import { AppDataTable } from "@/components/app-data-row"
 import { SiloContext } from "@/layouts/app-layout"
 import {
@@ -70,6 +71,7 @@ function readCreatedId(value: unknown) {
 }
 
 export function AppsPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const { activeSubsection, navigateSubsection } = useSectionRouteState("apps")
   const resource = useSectionData(loadAppsPageData)
   const data = resource.data
@@ -95,6 +97,7 @@ export function AppsPage() {
   const [busyAction, setBusyAction] = useState<BusyAction>(null)
   const [result, setResult] = useState<string | null>(null)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+  const appIdParam = searchParams.get("appId")
 
   const selectedApp = useMemo(
     () => data?.apps.find((app) => app.id === selectedAppId) ?? null,
@@ -104,6 +107,14 @@ export function AppsPage() {
   useEffect(() => {
     setDialogOpen(activeSubsection === "add")
   }, [activeSubsection])
+
+  useEffect(() => {
+    if (!appIdParam || !data?.apps.some((app) => app.id === appIdParam)) {
+      return
+    }
+
+    setSelectedAppId(appIdParam)
+  }, [appIdParam, data?.apps])
 
   async function handleCreate() {
     setSubmitting(true)
@@ -281,6 +292,12 @@ export function AppsPage() {
     const target = data?.apps.find((app) => app.id === deleteTargetId)
     setBusyAction("delete")
     setResult(null)
+
+    if (target?.managedByStack) {
+      setResult("Stack-managed services must be changed from the stack.")
+      setBusyAction(null)
+      return
+    }
 
     if (!target?.managed) {
       // Unmanaged: remove the live container via runner
@@ -653,12 +670,23 @@ export function AppsPage() {
                     Raw docker-compose.yml
                   </FieldLabel>
                   <FieldContent>
-                    <Textarea
-                      id="compose-yaml"
-                      className="min-h-60 font-mono"
-                      value={composeYaml}
-                      onChange={(event) => setComposeYaml(event.target.value)}
-                    />
+                    <div className="overflow-hidden rounded-none border border-border">
+                      <Editor
+                        height="240px"
+                        language="yaml"
+                        theme="vs-dark"
+                        value={composeYaml}
+                        onChange={(value) => setComposeYaml(value ?? "")}
+                        options={{
+                          minimap: { enabled: false },
+                          fontSize: 12,
+                          lineNumbers: "off",
+                          scrollBeyondLastLine: false,
+                          wordWrap: "on",
+                          tabSize: 2,
+                        }}
+                      />
+                    </div>
                     <FieldDescription>
                       Compose mode creates a managed stack from the pasted YAML.
                       Deployment placement is chosen automatically.
@@ -705,6 +733,11 @@ export function AppsPage() {
         onOpenChange={(open) => {
           if (!open) {
             setSelectedAppId(null)
+            if (searchParams.has("appId")) {
+              const next = new URLSearchParams(searchParams)
+              next.delete("appId")
+              setSearchParams(next, { replace: true })
+            }
           }
         }}
       >
@@ -716,10 +749,18 @@ export function AppsPage() {
             <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 pt-0">
               <div className="flex flex-wrap gap-2">
                 <Badge
-                  variant={selectedApp.managed ? "outline" : "secondary"}
+                  variant={
+                    selectedApp.managed || selectedApp.managedByStack
+                      ? "outline"
+                      : "secondary"
+                  }
                   className="rounded-none"
                 >
-                  {selectedApp.managed ? "managed" : "unmanaged"}
+                  {selectedApp.managed
+                    ? "managed"
+                    : selectedApp.managedByStack
+                      ? "stack"
+                      : "unmanaged"}
                 </Badge>
                 <Badge variant="secondary" className="rounded-none">
                   {selectedApp.deploymentState}
@@ -890,7 +931,7 @@ export function AppsPage() {
                   variant="destructive"
                   className="rounded-none"
                   onClick={() => setDeleteTargetId(selectedApp.id)}
-                  disabled={!selectedApp.managed}
+                  disabled={selectedApp.managedByStack}
                 >
                   Delete
                 </Button>
@@ -1034,9 +1075,16 @@ function AppsContent({
             <Badge variant="outline" className="rounded-none">
               {filteredApps.length} visible
             </Badge>
-            <Badge variant="outline" className="rounded-none">
-              {filteredApps.filter((app) => !app.managed).length} unmanaged
-            </Badge>
+            {filteredApps.filter((app) => app.managedByStack).length > 0 ? (
+              <Badge variant="outline" className="rounded-none">
+                {filteredApps.filter((app) => app.managedByStack).length} stack
+              </Badge>
+            ) : null}
+            {filteredApps.filter((app) => !app.managed && !app.managedByStack).length > 0 ? (
+              <Badge variant="outline" className="rounded-none">
+                {filteredApps.filter((app) => !app.managed && !app.managedByStack).length} unmanaged
+              </Badge>
+            ) : null}
             <Button variant="outline" size="sm" onClick={onReload}>
               <RiRefreshLine className="size-4" />
               Refresh
