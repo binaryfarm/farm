@@ -1,22 +1,7 @@
 import type { SQL } from "bun"
 
+import { parseJson } from "../parse-json"
 import { Model, persistedPayload, Repository } from "./common"
-
-export type ControlPlaneStateRow = {
-  key: string
-  value: string
-  created_at: number
-  updated_at: number
-}
-
-export type ActivityLogRow = {
-  id: number
-  host_id: string | null
-  runner_id: string | null
-  event_type: string
-  detail_json: string | null
-  created_at: number
-}
 
 export type ActivityEntry = {
   id: number
@@ -27,40 +12,41 @@ export type ActivityEntry = {
   createdAt: number
 }
 
-export class ActivityLogModel extends Model {
+export class ActivityLog extends Model {
+  id: number
   host_id: string | null
   runner_id: string | null
   event_type: string
   detail_json: string | null
+  created_at: number
 
   constructor() {
-    super("", "activity_log")
+    super("activity_log")
+    this.id = 0
     this.host_id = null
     this.runner_id = null
     this.event_type = ""
     this.detail_json = null
+    this.created_at = 0
   }
 }
 
-export class ControlPlaneStateModel extends Model {
+export class ControlPlaneState extends Model {
   key: string
   value: string
+  created_at: number
+  updated_at: number
 
   constructor() {
-    super("", "control_plane_state")
+    super("control_plane_state")
     this.key = ""
     this.value = ""
+    this.created_at = 0
+    this.updated_at = 0
   }
 }
 
-function parseJson<T>(value: string | null): T | null
-function parseJson<T>(value: string | null, fallback: T): T
-function parseJson<T>(value: string | null, fallback?: T): T | null {
-  if (!value) return fallback ?? null
-  try { return JSON.parse(value) as T } catch { return fallback ?? null }
-}
-
-function mapActivity(row: ActivityLogRow): ActivityEntry {
+function mapActivity(row: ActivityLog): ActivityEntry {
   return {
     id: row.id,
     hostId: row.host_id,
@@ -71,7 +57,7 @@ function mapActivity(row: ActivityLogRow): ActivityEntry {
   }
 }
 
-function toControlPlaneStateRow(input: {
+function toPersistedControlPlaneState(input: {
   key: string
   value: string
   createdAt: number
@@ -85,13 +71,13 @@ function toControlPlaneStateRow(input: {
   })
 }
 
-export class ActivityLogRepository extends Repository<ActivityLogModel> {
+export class ActivityLogRepository extends Repository<ActivityLog> {
   constructor(sql: SQL) {
-    super(sql, new ActivityLogModel())
+    super(sql, new ActivityLog())
   }
 
   async listRecent(limit = 100) {
-    const rows = await this.sql<ActivityLogRow[]>`
+    const rows = await this.sql<ActivityLog[]>`
       SELECT id, host_id, runner_id, event_type, detail_json, created_at
       FROM activity_log
       ORDER BY created_at DESC, id DESC
@@ -106,7 +92,7 @@ export class ActivityLogRepository extends Repository<ActivityLogModel> {
       return []
     }
 
-    const rows = await this.sql<ActivityLogRow[]>`
+    const rows = await this.sql<ActivityLog[]>`
       SELECT id, host_id, runner_id, event_type, detail_json, created_at
       FROM activity_log
       WHERE host_id = ${id} OR runner_id = ${id}
@@ -130,13 +116,13 @@ export class ActivityLogRepository extends Repository<ActivityLogModel> {
   }
 }
 
-export class ControlPlaneStateRepository extends Repository<ControlPlaneStateModel> {
+export class ControlPlaneStateRepository extends Repository<ControlPlaneState> {
   constructor(sql: SQL) {
-    super(sql, new ControlPlaneStateModel())
+    super(sql, new ControlPlaneState())
   }
 
   async get(key: string) {
-    const [row] = await this.sql<ControlPlaneStateRow[]>`
+    const [row] = await this.sql<ControlPlaneState[]>`
       SELECT key, value, created_at, updated_at
       FROM control_plane_state
       WHERE key = ${key}
@@ -147,7 +133,7 @@ export class ControlPlaneStateRepository extends Repository<ControlPlaneStateMod
 
   async set(key: string, value: string) {
     const now = Date.now()
-    const row = toControlPlaneStateRow({
+    const row = toPersistedControlPlaneState({
       key,
       value,
       createdAt: now,

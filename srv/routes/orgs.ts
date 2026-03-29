@@ -61,7 +61,7 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
       }
 
       const orgs = await orgRepository.list()
-      const silos = (await Promise.all(orgs.map((org) => siloRepository.findByOrg(org.id)))).flat()
+      const silos = (await Promise.all(orgs.map((org: (typeof orgs)[number]) => siloRepository.findByOrg(org.id)))).flat()
       return Response.json({ silos })
     },
   }
@@ -200,7 +200,7 @@ export function registerOrgsRoutes(app: RouteMap, ctx: AppContext) {
 
       const teams = await teamRepository.listByOrg(org.id)
       return Response.json({
-        teams: await Promise.all(teams.map(async (team) => ({
+        teams: await Promise.all(teams.map(async (team: (typeof teams)[number]) => ({
           ...team,
           members: await teamRepository.listMembers(team.id),
           silos: await teamRepository.listSilos(team.id),

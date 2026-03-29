@@ -12,6 +12,7 @@ import {
   fetchManagedAppLogs,
   loadAppsPageData,
   runHostCommand,
+  startManagedAppLogStream,
   useSectionData,
 } from "@/lib/section-data"
 import { useSectionRouteState } from "@/lib/route-state"
@@ -178,6 +179,66 @@ export function AppLogsPage() {
       .finally(() => {
         setLogLoading(false)
       })
+  }, [app, logTail, logSince, logNonce])
+
+  useEffect(() => {
+    if (!app?.managed || !app.hostId || !app.runtimeContainerIds[0]) {
+      return
+    }
+
+    let closed = false
+    let socket: WebSocket | null = null
+
+    const tail = Number.parseInt(logTail, 10)
+    void startManagedAppLogStream(app.id, {
+      tail: Number.isFinite(tail) ? tail : 200,
+      since: logSince.trim() || undefined,
+      timestamps: true,
+    })
+      .then((stream) => {
+        if (closed) {
+          return
+        }
+
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
+        const url = new URL("/ws/logs", window.location.origin)
+        url.protocol = protocol
+        url.searchParams.set("runnerId", stream.runnerId)
+        url.searchParams.set("sessionId", stream.sessionId)
+        socket = new WebSocket(url.toString())
+
+        socket.addEventListener("message", (event) => {
+          try {
+            const parsed = JSON.parse(String(event.data)) as {
+              type?: string
+              payload?: { chunk?: string }
+            }
+            if (parsed.type === "log-chunk" && parsed.payload?.chunk) {
+              setLogOutput((current) => `${current}${parsed.payload?.chunk ?? ""}`)
+            }
+          } catch {
+            // ignore malformed log frames
+          }
+        })
+
+        socket.addEventListener("error", () => {
+          setLogError((current) => current ?? "Live log stream disconnected")
+        })
+      })
+      .catch((error) => {
+        if (!closed) {
+          setLogError(
+            error instanceof Error
+              ? error.message
+              : "Unable to start live log stream"
+          )
+        }
+      })
+
+    return () => {
+      closed = true
+      socket?.close()
+    }
   }, [app, logTail, logSince, logNonce])
 
   return (

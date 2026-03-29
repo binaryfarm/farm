@@ -16,6 +16,24 @@ import { generateToken, hashSecret } from "../security"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
 import { UNAUTHORIZED } from "srv/auth/response"
 
+function hostResponse(host: {
+  id: string
+  name: string
+  ip: string
+  sshKey: string | null
+  createdAt: number
+  updatedAt: number
+}) {
+  return {
+    id: host.id,
+    name: host.name,
+    ip: host.ip,
+    sshKey: host.sshKey,
+    createdAt: host.createdAt,
+    updatedAt: host.updatedAt,
+  }
+}
+
 export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
   app["/api/hosts"] = {
     GET: async (request: Request) => {
@@ -46,7 +64,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
 
         const host = await hostRepository.create(body)
         await ctx.publishDashboard({ type: "host-created", id: host?.id })
-        return Response.json({ ok: true, host })
+        return Response.json({ ok: true, host: host ? hostResponse(host) : null })
       } catch (error) {
         return Response.json(
           {
@@ -91,7 +109,7 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
         }
 
         await ctx.publishDashboard({ type: "host-updated", id: host.id })
-        return Response.json({ ok: true, host })
+        return Response.json({ ok: true, host: host ? hostResponse(host) : null })
       } catch (error) {
         return Response.json(
           {

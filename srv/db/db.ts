@@ -4,35 +4,28 @@ import { SQL as BunSQL } from "bun"
 import { Database } from "bun:sqlite"
 import { initializeActivityLog, logActivity } from "./activity"
 import { initializeAppRepositories } from "./apps"
-export type { ManagedAppRow } from "./apps"
 import { initializeHostRepositories } from "./hosts"
 import { initializeOrgRepositories } from "./orgs"
-export type { OrgRow, SiloRow, TeamRow } from "./orgs"
 import type {
   ContainerRunPortBinding,
   ContainerRunVolumeBinding,
-  RuntimeInventory,
   SecretEnvBinding,
-  TelemetrySnapshot,
 } from "../docker"
-import { initializeManagedModelRepositories } from "./models"
+import { initializeModelRepositories } from "./models"
+import { initializeRegistryRepositories } from "./registry"
 import { initializeSecretRepositories } from "./secrets"
-import { initializeStackRepositories, managedStackRepository } from "./stacks"
-export type {
-  ManagedStackDefinitionRow,
-  ManagedStackHistoryRow,
-  ManagedStackRow,
+import {
+  initializeStackRepositories,
+  managedStackRepository,
+  type ManagedStack,
 } from "./stacks"
+import { initializeSwarmRepositories } from "./swarm"
 import { initializeSystemRepositories } from "./system"
-export type { ActivityLogRow, ControlPlaneStateRow } from "./system"
 import { initializeUserRepositories, operatorRepository } from "./users"
 export type {
   Operator,
   OperatorAuthRecord,
   OperatorListItem,
-  OperatorListRow,
-  OperatorRow,
-  SessionRow,
 } from "./users"
 import {
   ensureControlPlaneKey,
@@ -42,98 +35,7 @@ import {
   toBase64Url,
 } from "../crypto"
 
-export type PersistedHost = {
-  id: string
-  name: string
-  ip: string
-  sshKey: string | null
-  createdAt: number
-  updatedAt: number
-}
-
-export type PersistedRunner = {
-  id: string
-  hostId: string
-  hostname: string
-  platform: string
-  version: string
-  connectedAt: number | null
-  lastSeenAt: number | null
-  telemetry: TelemetrySnapshot | null
-  inventory: RuntimeInventory | null
-  tokenHash: string
-  enrolledAt: number
-}
-
-export type PersistedSecret = {
-  id: string
-  name: string
-  value: string
-  createdAt: number
-  updatedAt: number
-}
-
 export type ManagedDesiredStatus = "running" | "stopped"
-
-export type ManagedApp = {
-  id: string
-  name: string
-  hostId: string | null
-  siloId: string | null
-  image: string
-  command: string[]
-  env: Record<string, string>
-  secretEnv: SecretEnvBinding[]
-  ports: ContainerRunPortBinding[]
-  volumes: ContainerRunVolumeBinding[]
-  labels: Record<string, string>
-  stackId: string | null
-  network: string | null
-  restart: string | null
-  desiredStatus: ManagedDesiredStatus
-  lastDeployedAt: number | null
-  lastDeployError: string | null
-  lastDeployedBy: string | null
-  createdAt: number
-  updatedAt: number
-}
-
-export type ManagedStack = {
-  id: string
-  name: string
-  hostId: string | null
-  siloId: string | null
-  composeYaml: string
-  env: Record<string, string>
-  secretEnv: SecretEnvBinding[]
-  desiredStatus: ManagedDesiredStatus
-  lastDeployedAt: number | null
-  lastDeployError: string | null
-  lastDeployedBy: string | null
-  createdAt: number
-  updatedAt: number
-}
-
-export type ManagedStackHistoryRecord = {
-  id: number
-  stackId: string
-  reason: string
-  createdAt: number
-  snapshot: ManagedStack
-}
-
-export type ManagedModel = {
-  id: string
-  name: string
-  provider: string | null
-  endpoint: string | null
-  hostId: string | null
-  appId: string | null
-  stackId: string | null
-  source: string | null
-  createdAt: number
-  updatedAt: number
-}
 
 export type ManagedAppSummary = {
   total: number
@@ -181,20 +83,8 @@ export type ManagedStackInput = {
   desiredStatus?: ManagedDesiredStatus
 }
 
-export type ManagedModelInput = {
-  id?: string
-  name: string
-  provider?: string | null
-  endpoint?: string | null
-  hostId?: string | null
-  appId?: string | null
-  stackId?: string | null
-  source?: string | null
-}
-
 export type ManagedAppUpdateInput = Partial<ManagedAppInput>
 export type ManagedStackUpdateInput = Partial<ManagedStackInput>
-export type ManagedModelUpdateInput = Partial<ManagedModelInput>
 
 const dbPath =
   process.env.BINARY_FARM_DB_PATH ||
@@ -231,9 +121,15 @@ const migrations = [
   "ALTER TABLE managed_apps ADD COLUMN silo_id TEXT REFERENCES silos(id)",
   "ALTER TABLE managed_stacks ADD COLUMN silo_id TEXT REFERENCES silos(id)",
   "ALTER TABLE operator_users ADD COLUMN org_id TEXT REFERENCES orgs(id)",
+  "ALTER TABLE managed_models ADD COLUMN path TEXT",
+  "ALTER TABLE managed_models ADD COLUMN repo_id TEXT",
+  "ALTER TABLE managed_models ADD COLUMN filename TEXT",
+  "ALTER TABLE managed_models ADD COLUMN model_str TEXT",
+  "ALTER TABLE managed_models ADD COLUMN quant TEXT",
   "CREATE UNIQUE INDEX idx_operator_users_email_unique ON operator_users (email)",
   "CREATE INDEX idx_managed_apps_silo_id ON managed_apps (silo_id)",
   "CREATE INDEX idx_managed_stacks_silo_id ON managed_stacks (silo_id)",
+  "CREATE INDEX idx_managed_models_source ON managed_models (source)",
   `INSERT INTO stack_definitions (
     stack_id,
     deployed_compose_yaml,
@@ -296,10 +192,12 @@ initializeActivityLog(dbSql)
 initializeOrgRepositories(dbSql)
 initializeUserRepositories(dbSql)
 initializeHostRepositories(dbSql)
-initializeManagedModelRepositories(dbSql)
+initializeModelRepositories(dbSql)
+initializeRegistryRepositories(dbSql)
 initializeSecretRepositories(dbSql)
 initializeAppRepositories(dbSql)
 initializeStackRepositories(dbSql)
+initializeSwarmRepositories(dbSql)
 initializeSystemRepositories(dbSql)
 
 export const BOOTSTRAP_OPERATOR_ID = "operator-admin"
@@ -336,14 +234,16 @@ export type StackDraftStatus =
   | "draft_differs"
   | "deploy_failed"
 
-export async function computeStackDraftStatus(stack: ManagedStack): Promise<StackDraftStatus> {
-  if (stack.lastDeployError) return "deploy_failed"
-  if (!stack.lastDeployedAt) return "never_deployed"
+export async function computeStackDraftStatus(
+  stack: ManagedStack
+): Promise<StackDraftStatus> {
+  if (stack.last_deploy_error) return "deploy_failed"
+  if (!stack.last_deployed_at) return "never_deployed"
   const definition = await managedStackRepository.getDefinition(stack.id)
   if (!definition) return "never_deployed"
   const differs =
-    stack.composeYaml.trim() !== (definition.composeYaml ?? "").trim() ||
-    JSON.stringify(stack.env) !== JSON.stringify(definition.env)
+    stack.compose_yaml.trim() !== definition.readComposeYaml().trim() ||
+    JSON.stringify(stack.readEnv()) !== JSON.stringify(definition.readEnv())
   return differs ? "draft_differs" : "deployed"
 }
 

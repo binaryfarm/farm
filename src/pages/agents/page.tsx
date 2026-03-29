@@ -2,12 +2,13 @@ import {
   RiDeleteBinLine,
   RiExternalLinkLine,
   RiFileCopyLine,
+  RiFileTextLine,
   RiPlayLine,
   RiRefreshLine,
   RiRestartLine,
   RiStopLine,
 } from "@remixicon/react"
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 
 import { PageShell } from "@/components/page-shell"
 import { Badge } from "@/components/ui/badge"
@@ -30,9 +31,14 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import {
+  createStoredModelRecord,
+  deleteManagedAppRecord,
+  deleteStoredModelRecord,
   deployManagedAppRecord,
   loadAgentsPageData,
+  launchManagedAgentRecord,
   runHostCommand,
   updateManagedAppRecord,
   type AgentsPageData,
@@ -45,7 +51,7 @@ import { sectionById } from "@/lib/sections"
 type AgentAction = "start" | "stop" | "restart" | "destroy" | null
 
 export function AgentsPage() {
-  const { activeSubsection } = useSectionRouteState("agents")
+  const { activeSubsection, navigateSubsection } = useSectionRouteState("agents")
   const resource = useSectionData(loadAgentsPageData)
   const data = resource.data
 
@@ -65,6 +71,9 @@ export function AgentsPage() {
           activeSubsection={activeSubsection}
           data={data}
           onReload={resource.reload}
+          onOpenLogs={(id) =>
+            navigateSubsection(`/apps/logs/${encodeURIComponent(id)}`)
+          }
         />
       ) : null}
     </PageShell>
@@ -75,10 +84,12 @@ function AgentsContent({
   activeSubsection,
   data,
   onReload,
+  onOpenLogs,
 }: {
   activeSubsection?: string | null
   data: AgentsPageData
   onReload: () => void
+  onOpenLogs: (id: string) => void
 }) {
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<
@@ -90,6 +101,23 @@ function AgentsContent({
   const [destroyTargetIds, setDestroyTargetIds] = useState<string[]>([])
   const [bulkModel, setBulkModel] = useState("")
   const [pendingModels, setPendingModels] = useState<Record<string, string>>({})
+  const [newModelName, setNewModelName] = useState("")
+  const [newModelString, setNewModelString] = useState("")
+  const [newModelQuant, setNewModelQuant] = useState("")
+  const [creatingModel, setCreatingModel] = useState(false)
+  const [newAgentName, setNewAgentName] = useState("")
+  const [newAgentEngine, setNewAgentEngine] = useState<"llama.cpp" | "vllm">(
+    "llama.cpp"
+  )
+  const [newAgentModelId, setNewAgentModelId] = useState("")
+  const [newAgentPort, setNewAgentPort] = useState("8000")
+  const [useCacheMount, setUseCacheMount] = useState(false)
+  const [cacheMountSource, setCacheMountSource] = useState("")
+  const [cacheMountTarget, setCacheMountTarget] = useState("/root/.cache/huggingface")
+  const [creatingAgent, setCreatingAgent] = useState(false)
+  const [expandedModelId, setExpandedModelId] = useState<string | null>(null)
+  const [modelActionId, setModelActionId] = useState<string | null>(null)
+  const [launchModelId, setLaunchModelId] = useState<string | null>(null)
 
   const modelOptions = useMemo(() => {
     const options = new Map<
@@ -97,24 +125,263 @@ function AgentsContent({
       { value: string; provider: string | null; hostName: string | null }
     >()
 
-    for (const model of [
-      ...data.models.models,
-      ...data.models.inferredModels,
-    ]) {
-      const value = model.name.trim()
+    for (const model of data.storedModels) {
+      const value = model.reference.trim()
       if (!value || options.has(value)) {
         continue
       }
 
       options.set(value, {
         value,
-        provider: model.provider,
-        hostName: model.host?.name ?? null,
+        provider: null,
+        hostName: null,
       })
     }
 
     return [...options.values()].sort((a, b) => a.value.localeCompare(b.value))
-  }, [data.models.inferredModels, data.models.models])
+  }, [data.storedModels])
+
+  async function handleCreateStoredModel() {
+    const modelString = newModelString.trim()
+    const quant = newModelQuant.trim()
+    const name = newModelName.trim()
+    if (!name) {
+      setResult("Enter a model name before adding it.")
+      return
+    }
+    if (!modelString) {
+      setResult("Enter a model string before adding it.")
+      return
+    }
+
+    setCreatingModel(true)
+    setResult(null)
+
+    try {
+      await createStoredModelRecord({
+        name,
+        modelString,
+        quant: quant || undefined,
+      })
+      setNewModelName("")
+      setNewModelString("")
+      setNewModelQuant("")
+      setResult("Stored model added and ready for selection.")
+      onReload()
+    } catch (error) {
+      setResult(
+        error instanceof Error ? error.message : "Unable to add stored model"
+      )
+    } finally {
+      setCreatingModel(false)
+    }
+  }
+
+  async function launchManagedAgent(input: {
+    name: string
+    engine: "llama.cpp" | "vllm"
+    modelId: string
+    port: string
+    mountCache: boolean
+    cacheMountSource: string
+    cacheMountTarget: string
+  }) {
+    const validationError = validateManagedAgentLaunch(input)
+    if (validationError) {
+      setResult(validationError)
+      return
+    }
+
+    const name = input.name.trim()
+    const storedModel = data.storedModels.find((model) => model.id === input.modelId)
+    if (!storedModel) {
+      setResult("Choose a stored model before launching the agent.")
+      return
+    }
+
+    setCreatingAgent(true)
+    setResult(null)
+
+    try {
+      await launchManagedAgentRecord({
+        name,
+        engine: input.engine,
+        modelReference: storedModel.reference,
+        port: Number(input.port.trim() || "8000"),
+        mountCache: input.mountCache,
+        cacheMountSource: input.cacheMountSource.trim() || undefined,
+        cacheMountTarget:
+          input.cacheMountTarget.trim() || "/root/.cache/huggingface",
+      })
+      setNewAgentName("")
+      setNewAgentModelId("")
+      setNewAgentPort("8000")
+      setUseCacheMount(false)
+      setCacheMountSource("")
+      setCacheMountTarget("/root/.cache/huggingface")
+      setLaunchModelId(null)
+      setResult(`Created ${name} and queued deployment.`)
+      onReload()
+    } catch (error) {
+      setResult(
+        error instanceof Error ? error.message : "Unable to launch managed agent"
+      )
+    } finally {
+      setCreatingAgent(false)
+    }
+  }
+
+  async function handleCreateManagedAgent() {
+    await launchManagedAgent({
+      name: newAgentName,
+      engine: newAgentEngine,
+      modelId: newAgentModelId,
+      port: newAgentPort,
+      mountCache: useCacheMount,
+      cacheMountSource,
+      cacheMountTarget,
+    })
+  }
+
+  function validateManagedAgentLaunch(input: {
+    name: string
+    modelId: string
+    port: string
+    mountCache: boolean
+    cacheMountSource: string
+  }) {
+    const name = input.name.trim()
+    if (!name) {
+      return "Give the agent a name before launching it."
+    }
+
+    const storedModel = data.storedModels.find((model) => model.id === input.modelId)
+    if (!storedModel) {
+      return "Choose a stored model before launching the agent."
+    }
+
+    const port = Number(input.port.trim() || "8000")
+    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+      return "Choose a valid port between 1 and 65535."
+    }
+
+    if (input.mountCache && !input.cacheMountSource.trim()) {
+      return "Choose a cache mount source or turn off cache mounting."
+    }
+
+    const existingApp =
+      data.managedApps.find((app) => app.name.trim() === name) ?? null
+    if (!existingApp) {
+      return null
+    }
+
+    const runtimeState = existingApp.lastDeployError
+      ? `not running (${existingApp.lastDeployError})`
+      : existingApp.desiredStatus === "running"
+        ? "already configured to run"
+        : "currently stopped"
+
+    return `An app named ${name} already exists. It is ${runtimeState}. Choose a different name or inspect the existing app first.`
+  }
+
+  async function handleLaunchDialogSubmit() {
+    if (!launchModelId) {
+      return
+    }
+
+    const validationError = validateManagedAgentLaunch({
+      name: newAgentName,
+      modelId: launchModelId,
+      port: newAgentPort,
+      mountCache: useCacheMount,
+      cacheMountSource,
+    })
+    if (validationError) {
+      setResult(validationError)
+      return
+    }
+
+    const nextName = newAgentName
+    const nextEngine = newAgentEngine
+    const nextModelId = launchModelId
+    const nextPort = newAgentPort
+    const nextUseCacheMount = useCacheMount
+    const nextCacheMountSource = cacheMountSource
+    const nextCacheMountTarget = cacheMountTarget
+
+    setLaunchModelId(null)
+
+    await launchManagedAgent({
+      name: nextName,
+      engine: nextEngine,
+      modelId: nextModelId,
+      port: nextPort,
+      mountCache: nextUseCacheMount,
+      cacheMountSource: nextCacheMountSource,
+      cacheMountTarget: nextCacheMountTarget,
+    })
+  }
+
+  function handleOpenLaunchDialog(modelId: string) {
+    const model = data.storedModels.find((entry) => entry.id === modelId)
+    if (!model) {
+      return
+    }
+
+    setNewAgentModelId(model.id)
+    setNewAgentEngine(inferEngineForModelReference(model.reference))
+    setNewAgentPort("8000")
+    if (!newAgentName.trim()) {
+      setNewAgentName(`${model.name}-agent`)
+    }
+    setLaunchModelId(model.id)
+    setResult(null)
+  }
+
+  async function handleRefreshStoredModel(modelId: string) {
+    const model = data.storedModels.find((entry) => entry.id === modelId)
+    if (!model) {
+      return
+    }
+
+    setModelActionId(modelId)
+    setResult(null)
+
+    try {
+      await createStoredModelRecord({
+        name: model.name,
+        modelString: model.modelString,
+        quant: model.quant ?? undefined,
+        refetch: true,
+      })
+      setResult(`Refetched ${model.name}.`)
+      onReload()
+    } catch (error) {
+      setResult(
+        error instanceof Error ? error.message : "Unable to refetch model"
+      )
+    } finally {
+      setModelActionId(null)
+    }
+  }
+
+  async function handleDeleteStoredModel(modelId: string) {
+    setModelActionId(modelId)
+    setResult(null)
+
+    try {
+      await deleteStoredModelRecord(modelId)
+      setExpandedModelId((current) => (current === modelId ? null : current))
+      setResult("Deleted model.")
+      onReload()
+    } catch (error) {
+      setResult(
+        error instanceof Error ? error.message : "Unable to delete model"
+      )
+    } finally {
+      setModelActionId(null)
+    }
+  }
 
   const filteredAgents = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -166,11 +433,11 @@ function AgentsContent({
     setSelectedIds((current) =>
       checked
         ? Array.from(
-            new Set([...current, ...filteredAgents.map((agent) => agent.id)])
-          )
+          new Set([...current, ...filteredAgents.map((agent) => agent.id)])
+        )
         : current.filter(
-            (id) => !filteredAgents.some((agent) => agent.id === id)
-          )
+          (id) => !filteredAgents.some((agent) => agent.id === id)
+        )
     )
   }
 
@@ -248,12 +515,16 @@ function AgentsContent({
     try {
       const outcomes = await Promise.allSettled(
         agents.map(async (agent) => {
-          await runHostCommand(agent.hostId, {
-            kind: "containers.remove",
-            id: agent.id,
-            force: true,
-            volumes: false,
-          })
+          if (agent.managedAppId) {
+            await deleteManagedAppRecord(agent.managedAppId)
+          } else {
+            await runHostCommand(agent.hostId, {
+              kind: "containers.remove",
+              id: agent.id,
+              force: true,
+              volumes: false,
+            })
+          }
           return agent.name
         })
       )
@@ -300,7 +571,7 @@ function AgentsContent({
 
     const targetAgents = agents.filter((agent) => agent.managedAppId)
     if (targetAgents.length === 0) {
-      setResult("Model selection currently works on managed llama apps only.")
+      setResult("Model selection currently works on managed agents only.")
       return
     }
 
@@ -321,7 +592,11 @@ function AgentsContent({
             name: app.name,
             hostId: app.hostId,
             image: app.image,
-            command: applyModelToCommand(app.command, desiredModel),
+            command: applyModelToCommand(
+              app.command,
+              desiredModel,
+              app.labels["binary-farm.agent.runtime"] || null
+            ),
             env: {
               ...app.env,
               MODEL: desiredModel,
@@ -333,7 +608,8 @@ function AgentsContent({
               ...app.labels,
               MODEL: desiredModel,
               "binary-farm.agent.model": desiredModel,
-              "binary-farm.agent.runtime": "llama.cpp",
+              "binary-farm.agent.runtime":
+                app.labels["binary-farm.agent.runtime"] || "llama.cpp",
             },
             stackId: app.stackId,
             network: app.network,
@@ -395,6 +671,12 @@ function AgentsContent({
 
   return (
     <div className="flex flex-col gap-4">
+      {result ? (
+        <div className="rounded-none border border-border bg-background px-4 py-3 text-sm">
+          {result}
+        </div>
+      ) : null}
+
       {showList ? (
         <div className="flex flex-col gap-3 rounded-none border border-border bg-background p-4">
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -432,24 +714,6 @@ function AgentsContent({
                 </Button>
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="rounded-none">
-                {filteredAgents.length} visible
-              </Badge>
-              <Badge variant="outline" className="rounded-none">
-                {selectedAgents.length} selected
-              </Badge>
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-none"
-                onClick={onReload}
-              >
-                <RiRefreshLine className="size-4" />
-                Refresh
-              </Button>
-            </div>
           </div>
 
           {selectedAgents.length > 0 ? (
@@ -466,7 +730,7 @@ function AgentsContent({
                   <SelectTrigger className="w-[260px] rounded-none">
                     <SelectValue placeholder="Select model for managed agents" />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="font-xs">
                     {modelOptions.map((model) => (
                       <SelectItem key={model.value} value={model.value}>
                         {model.value}
@@ -547,11 +811,89 @@ function AgentsContent({
             </div>
           ) : null}
 
-          {result ? (
-            <div className="rounded-none border border-border bg-background px-4 py-3 text-sm">
-              {result}
+          <div className="px-4 py-4">
+            <div className="mb-3 text-sm font-medium text-foreground">
+              Launch Agent
             </div>
-          ) : null}
+            <div className="gap-4 flex flex-row flex-nowrap">
+              <Input
+                className="max-w-[250px]"
+                value={newAgentName}
+                onChange={(event) => setNewAgentName(event.target.value)}
+                placeholder="Agent name"
+              />
+              <Select
+                value={newAgentEngine}
+                onValueChange={(value) =>
+                  setNewAgentEngine(value as "llama.cpp" | "vllm")
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Engine" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="llama.cpp">llama.cpp</SelectItem>
+                  <SelectItem value="vllm">vLLM</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={newAgentModelId} onValueChange={setNewAgentModelId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Stored model" />
+                </SelectTrigger>
+                <SelectContent>
+                  {data.storedModels.map((model) => (
+                    <SelectItem key={model.id} value={model.id}>
+                      {model.reference}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                value={newAgentPort}
+                onChange={(event) => setNewAgentPort(event.target.value)}
+                placeholder="Port"
+                className="align-left lg:max-w-[140px]"
+              />
+              <Button
+                className="max-w-[140px]"
+                onClick={() => void handleCreateManagedAgent()}
+                disabled={creatingAgent || !newAgentName.trim() || !newAgentModelId}
+              >
+                {creatingAgent ? "Launching..." : "Launch agent"}
+              </Button>
+            </div>
+            <div className="mt-3 flex flex-col gap-3 rounded-none border border-border p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-medium text-foreground">
+                    Mount Hugging Face cache
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Optional. Use this when the host already has shared model cache storage available.
+                  </div>
+                </div>
+                <Switch checked={useCacheMount} onCheckedChange={setUseCacheMount} />
+              </div>
+              {useCacheMount ? (
+                <div className="grid gap-3 xl:grid-cols-2">
+                  <Input
+                    value={cacheMountSource}
+                    onChange={(event) => setCacheMountSource(event.target.value)}
+                    placeholder="Host path or volume name"
+                  />
+                  <Input
+                    value={cacheMountTarget}
+                    onChange={(event) => setCacheMountTarget(event.target.value)}
+                    placeholder="/root/.cache/huggingface"
+                  />
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  No Mount Points Available
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -598,7 +940,7 @@ function AgentsContent({
                 {filteredAgents.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
-                      No llama.cpp containers found.
+                      No compatible agent containers found.
                     </td>
                   </tr>
                 ) : (
@@ -625,7 +967,17 @@ function AgentsContent({
                         </td>
                         <td className="py-2 pr-2">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-medium text-foreground">{agent.name}</span>
+                            {agent.managedAppId ? (
+                              <button
+                                type="button"
+                                className="text-sm font-medium text-foreground hover:underline"
+                                onClick={() => onOpenLogs(agent.managedAppId!)}
+                              >
+                                {agent.name}
+                              </button>
+                            ) : (
+                              <span className="text-sm font-medium text-foreground">{agent.name}</span>
+                            )}
                             <AgentStatusBadge status={agent.status} />
                             <span className="text-xs text-muted-foreground">{agent.hostName}</span>
                           </div>
@@ -639,26 +991,27 @@ function AgentsContent({
                         </td>
                         <td className="py-2 pr-2">
                           {agent.managedAppId ? (
-                            <div className="flex flex-col gap-2">
-                              <Select
-                                value={pendingModels[agent.id] || agent.selectedModel || undefined}
-                                onValueChange={(value) =>
-                                  setPendingModels((current) => ({ ...current, [agent.id]: value }))
-                                }
-                              >
-                                <SelectTrigger className="w-full rounded-none">
-                                  <SelectValue placeholder="Select model" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {modelOptions.map((model) => (
-                                    <SelectItem key={model.value} value={model.value}>
-                                      {model.value}{model.provider ? ` (${model.provider})` : ""}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                <span>by {agent.managedAppName || agent.managedAppId}</span>
+                            <div className="flex flex-w items-baseline gap-2">
+                              <div className="flex flex-col gap-2 mr-4">
+                                <Select
+                                  value={pendingModels[agent.id] || agent.selectedModel || undefined}
+                                  onValueChange={(value) =>
+                                    setPendingModels((current) => ({ ...current, [agent.id]: value }))
+                                  }
+                                >
+                                  <SelectTrigger className="w-full rounded-none">
+                                    <SelectValue placeholder="Select model" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {modelOptions.map((model) => (
+                                      <SelectItem key={model.value} value={model.value}>
+                                        {model.value}{model.provider ? ` (${model.provider})` : ""}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div>
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -676,6 +1029,16 @@ function AgentsContent({
                         </td>
                         <td className="py-2 pr-3 text-right">
                           <div className="flex items-center justify-end gap-0.5">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7 rounded-none text-muted-foreground hover:text-foreground disabled:opacity-30"
+                              disabled={busyAction !== null || !agent.managedAppId}
+                              title="Logs"
+                              onClick={() => agent.managedAppId && onOpenLogs(agent.managedAppId)}
+                            >
+                              <RiFileTextLine className="size-3.5" />
+                            </Button>
                             <Button
                               variant="ghost"
                               size="icon"
@@ -729,51 +1092,293 @@ function AgentsContent({
       ) : null}
 
       {showModels ? (
-        <div
-          id="models"
-          className="overflow-hidden rounded-none border border-border bg-background"
-        >
-          <div className="border-b border-border px-6 py-4 text-lg font-semibold text-foreground">
-            Models
-          </div>
-          <div className="p-0">
-            <table className="w-full text-sm">
-              <tbody>
-                {data.models.models.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="py-10 text-center text-sm text-muted-foreground">
-                      No models discovered.
-                    </td>
+        <div className="flex flex-col gap-4">
+          <div
+            id="models"
+            className="overflow-hidden rounded-none border border-border bg-background"
+          >
+            <div className="border-b border-border px-6 py-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-lg font-semibold text-foreground">
+                    Stored models
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    Add a Hugging Face model once and it becomes selectable for managed agents.
+                  </div>
+                </div>
+                <Badge variant="outline" className="rounded-none">
+                  {data.storedModels.length} stored
+                </Badge>
+              </div>
+            </div>
+            <div className="border-b border-border px-6 py-4">
+              <div className="flex flex-col gap-3 lg:flex-row">
+                <Input
+                  value={newModelName}
+                  onChange={(event) => setNewModelName(event.target.value)}
+                  placeholder="Name"
+                  className="lg:max-w-xs"
+                />
+                <Input
+                  value={newModelString}
+                  onChange={(event) => setNewModelString(event.target.value)}
+                  placeholder="Model (eg: unsloth/Qwen3.5-9B-GGUF)"
+                  className="lg:flex-1"
+                />
+                <Input
+                  value={newModelQuant}
+                  onChange={(event) => setNewModelQuant(event.target.value)}
+                  placeholder="Optional Quant (eg:UD-Q4_K_XL)"
+                  className="lg:max-w-sm"
+                />
+                <Button
+                  className="rounded-none"
+                  onClick={() => void handleCreateStoredModel()}
+                  disabled={creatingModel || !newModelName.trim() || !newModelString.trim()}
+                >
+                  {creatingModel ? "Adding..." : "Add model"}
+                </Button>
+              </div>
+            </div>
+            <div className="p-0">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border">
+                    <th className="py-2 pl-3 pr-2 text-left text-xs font-medium text-muted-foreground">Name</th>
+                    <th className="py-2 pr-2 text-left text-xs font-medium text-muted-foreground">Model</th>
+                    <th className="py-2 pr-4 text-left text-xs font-medium text-muted-foreground">Quant</th>
+                    <th className="w-28 py-2 pr-3 text-right text-xs font-medium text-muted-foreground">Actions</th>
                   </tr>
-                ) : (
-                  data.models.models.map((model) => (
-                    <tr key={model.id} className="border-b border-border transition-colors hover:bg-muted/30">
-                      <td className="w-1 p-0">
-                        <div
-                          className="h-full min-h-[2.75rem] w-1"
-                          style={{ backgroundColor: "oklch(0.73 0.14 205)" }}
-                        />
-                      </td>
-                      <td className="py-2 pl-3 pr-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-medium text-foreground">{model.name}</span>
-                          {model.provider ? (
-                            <Badge variant="outline" className="rounded-none px-1.5 py-0 text-xs">{model.provider}</Badge>
-                          ) : null}
-                          <span className="text-xs text-muted-foreground">{model.host?.name || model.hostId || "unassigned"}</span>
-                        </div>
-                      </td>
-                      <td className="py-2 pr-4">
-                        <EndpointCell endpoint={model.endpoint} />
+                </thead>
+                <tbody>
+                  {data.storedModels.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
+                        No stored models yet.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    data.storedModels.map((model) => {
+                      const expanded = expandedModelId === model.id
+
+                      return (
+                        <Fragment key={model.id}>
+                          <tr
+                            className="border-b border-border transition-colors hover:bg-muted/30"
+                          >
+                            <td
+                              className="py-2 pl-3 pr-2"
+                              onClick={() =>
+                                setExpandedModelId((current) =>
+                                  current === model.id ? null : model.id
+                                )
+                              }
+                            >
+                              <div className="font-medium text-foreground">{model.name}</div>
+                              <div className="text-xs text-muted-foreground">
+                                Updated {model.updatedText}
+                              </div>
+                            </td>
+                            <td
+                              className="py-2 pr-2 font-mono text-[11px] text-muted-foreground break-all"
+                              onClick={() =>
+                                setExpandedModelId((current) =>
+                                  current === model.id ? null : model.id
+                                )
+                              }
+                            >
+                              {model.modelString}
+                            </td>
+                            <td
+                              className="py-2 pr-4 font-mono text-[11px] text-muted-foreground break-all"
+                              onClick={() =>
+                                setExpandedModelId((current) =>
+                                  current === model.id ? null : model.id
+                                )
+                              }
+                            >
+                              {model.quant || "none"}
+                            </td>
+                            <td
+                              className="py-2 pr-3 text-right"
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="size-7 rounded-none text-muted-foreground hover:text-foreground"
+                                  onClick={() => handleOpenLaunchDialog(model.id)}
+                                  disabled={modelActionId === model.id}
+                                  aria-label={`Deploy ${model.name}`}
+                                  title="Deploy model as agent"
+                                >
+                                  <RiPlayLine className="size-3.5" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="size-7 rounded-none text-muted-foreground hover:text-foreground"
+                                  onClick={() => void handleRefreshStoredModel(model.id)}
+                                  disabled={modelActionId === model.id}
+                                  aria-label={`Re-fetch ${model.name}`}
+                                  title="Re-fetch model"
+                                >
+                                  <RiRefreshLine className="size-3.5" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="size-7 rounded-none text-muted-foreground hover:text-destructive"
+                                  onClick={() => void handleDeleteStoredModel(model.id)}
+                                  disabled={modelActionId === model.id}
+                                  aria-label={`Delete ${model.name}`}
+                                  title="Delete model"
+                                >
+                                  <RiDeleteBinLine className="size-3.5" />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                          {expanded ? (
+                            <tr className="border-b border-border bg-muted/20">
+                              <td colSpan={4} className="px-4 py-3">
+                                <div className="grid gap-2 text-sm">
+                                  <div>
+                                    <span className="text-muted-foreground">Reference: </span>
+                                    <code className="rounded-none bg-muted px-2 py-1 text-xs">
+                                      {model.reference}
+                                    </code>
+                                  </div>
+                                  <div>
+                                    <span className="text-muted-foreground">Model string: </span>
+                                    <code className="rounded-none bg-muted px-2 py-1 text-xs">
+                                      {model.modelString}
+                                    </code>
+                                  </div>
+                                  <div>
+                                    <span className="text-muted-foreground">Quant: </span>
+                                    <span>{model.quant || "none"}</span>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          ) : null}
+                        </Fragment>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : null}
+
+      <Dialog
+        open={Boolean(launchModelId)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setLaunchModelId(null)
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Launch managed agent</DialogTitle>
+            <DialogDescription>
+              Create the app record and send the runtime launch to the runner
+              using the selected stored model.
+            </DialogDescription>
+          </DialogHeader>
+          {launchModelId ? (
+            <div className="grid gap-4 py-2">
+              <div className="grid gap-2">
+                <div className="text-xs tracking-[0.16em] text-muted-foreground uppercase">
+                  Model
+                </div>
+                <div className="rounded-none border border-border bg-background px-3 py-2">
+                  <div className="font-medium text-foreground">
+                    {data.storedModels.find((model) => model.id === launchModelId)?.name || "Stored model"}
+                  </div>
+                  <div className="font-mono text-[11px] text-muted-foreground break-all">
+                    {data.storedModels.find((model) => model.id === launchModelId)?.reference || ""}
+                  </div>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-[1fr_220px_120px]">
+                <Input
+                  value={newAgentName}
+                  onChange={(event) => setNewAgentName(event.target.value)}
+                  placeholder="Agent name"
+                />
+                <Select
+                  value={newAgentEngine}
+                  onValueChange={(value) =>
+                    setNewAgentEngine(value as "llama.cpp" | "vllm")
+                  }
+                >
+                  <SelectTrigger className="rounded-none">
+                    <SelectValue placeholder="Engine" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="llama.cpp">llama.cpp</SelectItem>
+                    <SelectItem value="vllm">vLLM</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Input
+                  value={newAgentPort}
+                  onChange={(event) => setNewAgentPort(event.target.value)}
+                  placeholder="Port"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-none border border-border p-3">
+                <div>
+                  <div className="text-sm font-medium text-foreground">
+                    Mount Hugging Face cache
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Optional. Pass a host path or volume through to the launched runtime.
+                  </div>
+                </div>
+                <Switch checked={useCacheMount} onCheckedChange={setUseCacheMount} />
+              </div>
+              {useCacheMount ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Input
+                    value={cacheMountSource}
+                    onChange={(event) => setCacheMountSource(event.target.value)}
+                    placeholder="Host path or volume name"
+                  />
+                  <Input
+                    value={cacheMountTarget}
+                    onChange={(event) => setCacheMountTarget(event.target.value)}
+                    placeholder="/root/.cache/huggingface"
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              className="rounded-none"
+              onClick={() => setLaunchModelId(null)}
+              disabled={creatingAgent}
+            >
+              Cancel
+            </Button>
+            <Button
+              className="rounded-none"
+              onClick={() => void handleLaunchDialogSubmit()}
+              disabled={creatingAgent || !newAgentName.trim() || !launchModelId}
+            >
+              {creatingAgent ? "Launching..." : "Launch agent"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={destroyTargetIds.length > 0}
@@ -785,7 +1390,7 @@ function AgentsContent({
               Destroy {destroyTargets.length === 1 ? "agent" : "agents"}
             </DialogTitle>
             <DialogDescription>
-              This removes the selected llama container
+              This removes the selected agent container
               {destroyTargets.length === 1 ? "" : "s"} from the runtime.
             </DialogDescription>
           </DialogHeader>
@@ -848,12 +1453,34 @@ function isFilesystemModelReference(value: string) {
   )
 }
 
-function applyModelToCommand(command: string[], model: string) {
+function inferEngineForModelReference(reference: string): "llama.cpp" | "vllm" {
+  const candidate = reference.trim().toLowerCase()
+  if (
+    candidate.endsWith(".gguf") ||
+    candidate.includes("gguf") ||
+    candidate.includes(":q") ||
+    candidate.includes(":ud-") ||
+    candidate.includes(":iq") ||
+    candidate.includes(":bf16")
+  ) {
+    return "llama.cpp"
+  }
+
+  return "vllm"
+}
+
+function applyModelToCommand(
+  command: string[],
+  model: string,
+  runtime: string | null
+) {
   const next: string[] = []
+  let removedVllmModel = false
 
   for (let index = 0; index < command.length; index += 1) {
     const entry = command[index]?.trim() || ""
     if (
+      entry === "-hf" ||
       entry === "-dr" ||
       entry === "--docker-repo" ||
       entry === "-m" ||
@@ -863,10 +1490,25 @@ function applyModelToCommand(command: string[], model: string) {
       continue
     }
 
+    if (
+      (runtime?.trim().toLowerCase() || "llama.cpp") === "vllm" &&
+      !removedVllmModel &&
+      entry &&
+      !entry.startsWith("-")
+    ) {
+      removedVllmModel = true
+      continue
+    }
+
     next.push(command[index])
   }
 
-  const flag = isFilesystemModelReference(model) ? "-m" : "-dr"
+  const normalizedRuntime = runtime?.trim().toLowerCase() || "llama.cpp"
+  if (normalizedRuntime === "vllm") {
+    return [model, ...next]
+  }
+
+  const flag = isFilesystemModelReference(model) ? "-m" : "-hf"
   return [...next, flag, model]
 }
 

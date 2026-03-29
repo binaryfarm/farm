@@ -1,302 +1,195 @@
 import type { SQL } from "bun"
 
-import type {
-  ManagedModel as PersistedManagedModel,
-  ManagedModelInput,
-  ManagedModelUpdateInput,
-} from "./db"
-import { logActivity } from "./activity"
-import { hostRepository } from "./hosts"
-import { managedAppRepository } from "./apps"
-import { managedStackRepository } from "./stacks"
 import { Model, persistedPayload, Repository } from "./common"
 
-export type ManagedModelRow = {
+export class MLModel extends Model {
   id: string
   name: string
-  provider: string | null
-  endpoint: string | null
-  host_id: string | null
-  app_id: string | null
-  stack_id: string | null
-  source: string | null
+  model_str: string
+  quant: string | null
   created_at: number
   updated_at: number
-}
-
-export class ManagedModel extends Model {
-  name: string
-  provider: string | null
-  endpoint: string | null
-  host_id: string | null
-  app_id: string | null
-  stack_id: string | null
-  source: string | null
 
   constructor() {
-    super("", "managed_models")
+    super("managed_models")
+    this.id = ""
     this.name = ""
-    this.provider = null
-    this.endpoint = null
-    this.host_id = null
-    this.app_id = null
-    this.stack_id = null
-    this.source = null
+    this.model_str = ""
+    this.quant = null
+    this.created_at = 0
+    this.updated_at = 0
+  }
+
+  readModelString() {
+    return this.model_str.trim()
+  }
+
+  readQuant() {
+    return normalizeText(this.quant)
+  }
+
+  readReference() {
+    const modelString = this.readModelString()
+    const quant = this.readQuant()
+    return quant ? `${modelString}:${quant}` : modelString
   }
 }
 
-function normalizeHostId(value?: string | null) {
+export type MLModelInput = {
+  id?: string
+  name: string
+  modelString: string
+  quant?: string | null
+}
+
+export type MLModelUpdateInput = Partial<MLModelInput>
+
+function normalizeText(value?: string | null) {
   const normalized = value?.trim()
   return normalized ? normalized : null
 }
 
-const ALLOWED_MODEL_PROVIDERS = new Set([
-  "llama.cpp",
-  "ollama",
-  "vllm",
-  "litellm",
-  "openai",
-])
-
-function normalizeManagedModelProvider(provider?: string | null) {
-  const value = provider?.trim()
-  if (!value) {
-    return null
-  }
-
-  if (!ALLOWED_MODEL_PROVIDERS.has(value)) {
-    throw new Error(
-      `Invalid provider: ${value}. Expected one of ${Array.from(ALLOWED_MODEL_PROVIDERS).join(", ")}`
-    )
-  }
-
-  return value
-}
-
-function normalizeManagedModelText(value?: string | null) {
-  const text = value?.trim()
-  return text ? text : null
-}
-
-function normalizeManagedModelEndpoint(endpoint?: string | null) {
-  const text = endpoint?.trim()
-  if (!text) {
-    return null
-  }
-
-  const parsed = new URL(text)
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Model endpoint must use http or https")
-  }
-
-  if (parsed.username || parsed.password) {
-    throw new Error("Model endpoint cannot include credentials")
-  }
-
-  return parsed.toString()
-}
-
-async function ensureHostExists(hostId: string | null) {
-  if (hostId && !await hostRepository.get(hostId)) {
-    throw new Error(`Host not found: ${hostId}`)
-  }
-}
-
-async function ensureManagedStackExists(stackId: string | null) {
-  if (stackId && !await managedStackRepository.get(stackId)) {
-    throw new Error(`Stack not found: ${stackId}`)
-  }
-}
-
-async function ensureManagedAppExists(appId: string | null) {
-  if (appId && !await managedAppRepository.get(appId)) {
-    throw new Error(`App not found: ${appId}`)
-  }
-}
-
-function nextManagedModelId(name: string) {
+function nextModelId(name: string) {
   return `model-${name
     .toLowerCase()
     .replace(/[^a-z0-9]+/gu, "-")
     .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
 }
 
-function parseManagedModel(row: ManagedModelRow): PersistedManagedModel {
-  return {
-    id: row.id,
-    name: row.name,
-    provider: row.provider,
-    endpoint: row.endpoint,
-    hostId: normalizeHostId(row.host_id),
-    appId: normalizeHostId(row.app_id),
-    stackId: normalizeHostId(row.stack_id),
-    source: row.source,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  }
-}
-
-function toManagedModelRow(input: {
+function toPersistedMLModel(input: {
   id: string
   name: string
-  provider: string | null
-  endpoint: string | null
-  hostId: string | null
-  appId: string | null
-  stackId: string | null
-  source: string | null
+  modelString: string
+  quant: string | null
   createdAt?: number
   updatedAt: number
 }) {
   return persistedPayload.from({
     id: input.id,
     name: input.name,
-    provider: input.provider,
-    endpoint: input.endpoint,
-    host_id: input.hostId,
-    app_id: input.appId,
-    stack_id: input.stackId,
-    source: input.source,
+    path: input.quant ? `${input.modelString}:${input.quant}` : input.modelString,
+    model_str: input.modelString,
+    quant: input.quant,
     created_at: input.createdAt,
     updated_at: input.updatedAt,
   })
 }
 
-export class ManagedModelRepository extends Repository<ManagedModel> {
+export class MLModelRepository extends Repository<MLModel> {
   constructor(sql: SQL) {
-    super(sql, new ManagedModel())
+    super(sql, new MLModel())
   }
 
-  private async recordActivity(eventType: string, detail: unknown, hostId: string | null) {
-    await logActivity({ hostId, eventType, detail })
+  private hydrate(row: MLModel | null) {
+    if (!row) {
+      return null
+    }
+
+    return Object.assign(new MLModel(), row)
   }
 
   async list() {
-    const rows = await this.sql<ManagedModelRow[]>`
-      SELECT id, name, provider, endpoint, host_id, app_id, stack_id, source, created_at, updated_at
+    const rows = await this.sql<MLModel[]>`
+      SELECT id, name, model_str, quant, created_at, updated_at
       FROM managed_models
       ORDER BY name, id
     `
-    return rows.map(parseManagedModel)
+    return rows
+      .map((row) => this.hydrate(row))
+      .filter((row): row is MLModel => Boolean(row))
   }
 
   async get(id: string) {
-    const [row] = await this.sql<ManagedModelRow[]>`
-      SELECT id, name, provider, endpoint, host_id, app_id, stack_id, source, created_at, updated_at
+    const [row] = await this.sql<MLModel[]>`
+      SELECT id, name, model_str, quant, created_at, updated_at
       FROM managed_models
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ? parseManagedModel(row) : null
+    return this.hydrate(row ?? null)
   }
 
-  async listByHost(hostId: string) {
-    const rows = await this.sql<ManagedModelRow[]>`
-      SELECT id, name, provider, endpoint, host_id, app_id, stack_id, source, created_at, updated_at
+  async findByName(name: string) {
+    const [row] = await this.sql<MLModel[]>`
+      SELECT id, name, model_str, quant, created_at, updated_at
       FROM managed_models
-      WHERE host_id = ${hostId}
-      ORDER BY name, id
+      WHERE name = ${name}
+      LIMIT 1
     `
-    return rows.map(parseManagedModel)
+    return this.hydrate(row ?? null)
   }
 
-  async listByApp(appId: string) {
-    const rows = await this.sql<ManagedModelRow[]>`
-      SELECT id, name, provider, endpoint, host_id, app_id, stack_id, source, created_at, updated_at
-      FROM managed_models
-      WHERE app_id = ${appId}
-      ORDER BY name, id
-    `
-    return rows.map(parseManagedModel)
-  }
-
-  async listByStack(stackId: string) {
-    const rows = await this.sql<ManagedModelRow[]>`
-      SELECT id, name, provider, endpoint, host_id, app_id, stack_id, source, created_at, updated_at
-      FROM managed_models
-      WHERE stack_id = ${stackId}
-      ORDER BY name, id
-    `
-    return rows.map(parseManagedModel)
-  }
-
-  async create(input: ManagedModelInput) {
+  async create(input: MLModelInput) {
     const now = Date.now()
-    const id = input.id?.trim() || nextManagedModelId(input.name.trim())
     const name = input.name.trim()
-    const provider = normalizeManagedModelProvider(input.provider)
-    const endpoint = normalizeManagedModelEndpoint(input.endpoint)
-    const hostId = normalizeHostId(input.hostId)
-    const appId = normalizeHostId(input.appId)
-    const stackId = normalizeHostId(input.stackId)
-    const source = normalizeManagedModelText(input.source)
-    const row = toManagedModelRow({
+    if (!name) {
+      throw new Error("Model name is required")
+    }
+    const modelString = normalizeText(input.modelString)
+    if (!modelString) {
+      throw new Error("Model string is required")
+    }
+    const quant = normalizeText(input.quant)
+
+    const existing = await this.findByName(name)
+    if (existing) {
+      const sameReference =
+        existing.readModelString() === modelString &&
+        existing.readQuant() === quant
+
+      if (!sameReference) {
+        throw new Error("Model name already exists")
+      }
+
+      return await this.updateModel(existing.id, {
+        name,
+        modelString,
+        quant,
+      })
+    }
+
+    const id = input.id?.trim() || nextModelId(name)
+    const row = toPersistedMLModel({
       id,
       name,
-      provider,
-      endpoint,
-      hostId,
-      appId,
-      stackId,
-      source,
+      modelString,
+      quant,
       createdAt: now,
       updatedAt: now,
     })
-
-    await ensureHostExists(hostId)
-    await ensureManagedAppExists(appId)
-    await ensureManagedStackExists(stackId)
 
     await this.sql`
       INSERT INTO managed_models ${this.sql(row)}
     `
 
-    await this.recordActivity(
-      "model.created",
-      { id, name, provider, endpoint, hostId, appId, stackId },
-      hostId
-    )
-
     return await this.get(id)
   }
 
-  async updateModel(id: string, input: ManagedModelUpdateInput) {
+  async updateModel(id: string, input: MLModelUpdateInput) {
     const existing = await this.get(id)
     if (!existing) {
       return null
     }
 
     const name = (input.name ?? existing.name).trim()
-    const provider =
-      input.provider === undefined
-        ? existing.provider
-        : normalizeManagedModelProvider(input.provider)
-    const endpoint =
-      input.endpoint === undefined
-        ? existing.endpoint
-        : normalizeManagedModelEndpoint(input.endpoint)
-    const hostId = normalizeHostId(input.hostId ?? existing.hostId)
-    const appId = normalizeHostId(input.appId ?? existing.appId)
-    const stackId = normalizeHostId(input.stackId ?? existing.stackId)
-    const source =
-      input.source === undefined
-        ? existing.source
-        : normalizeManagedModelText(input.source)
-    const row = toManagedModelRow({
+    if (!name) {
+      throw new Error("Model name is required")
+    }
+    const modelString = normalizeText(input.modelString ?? existing.readModelString())
+    if (!modelString) {
+      throw new Error("Model string is required")
+    }
+    const quant =
+      input.quant === undefined ? existing.readQuant() : normalizeText(input.quant)
+
+    const row = toPersistedMLModel({
       id,
       name,
-      provider,
-      endpoint,
-      hostId,
-      appId,
-      stackId,
-      source,
+      modelString,
+      quant,
+      createdAt: existing.created_at,
       updatedAt: Date.now(),
     })
-
-    await ensureHostExists(hostId)
-    await ensureManagedAppExists(appId)
-    await ensureManagedStackExists(stackId)
 
     await this.sql`
       UPDATE managed_models
@@ -304,23 +197,14 @@ export class ManagedModelRepository extends Repository<ManagedModel> {
         persistedPayload.pick(
           row,
           "name",
-          "provider",
-          "endpoint",
-          "host_id",
-          "app_id",
-          "stack_id",
-          "source",
+          "path",
+          "model_str",
+          "quant",
           "updated_at"
         )
       )}
       WHERE id = ${id}
     `
-
-    await this.recordActivity(
-      "model.updated",
-      { id, name, provider, endpoint, hostId, appId, stackId },
-      hostId
-    )
 
     return await this.get(id)
   }
@@ -335,17 +219,79 @@ export class ManagedModelRepository extends Repository<ManagedModel> {
       DELETE FROM managed_models
       WHERE id = ${id}
     `
-    await this.recordActivity(
-      "model.deleted",
-      { id, name: existing.name, hostId: existing.hostId },
-      existing.hostId
-    )
     return true
+  }
+
+  async backfillLegacyRows() {
+    let legacyRows: Array<{
+      id: string
+      path: string | null
+      repo_id: string | null
+      filename: string | null
+      model_str: string | null
+      quant: string | null
+    }>
+
+    try {
+      legacyRows = await this.sql<
+        Array<{ id: string; path: string | null; repo_id: string | null; filename: string | null; model_str: string | null; quant: string | null }>
+      >`
+        SELECT id, path, repo_id, filename, model_str, quant
+        FROM managed_models
+        WHERE (model_str IS NULL OR model_str = '')
+           OR quant IS NULL
+      `
+    } catch {
+      return
+    }
+
+    for (const row of legacyRows) {
+      const modelString = normalizeText(row.model_str)
+      if (modelString && row.quant !== undefined) {
+        continue
+      }
+
+      let nextModelString = modelString
+      let nextQuant = normalizeText(row.quant)
+
+      if (!nextModelString) {
+        const repoId = normalizeText(row.repo_id)
+        if (repoId) {
+          nextModelString = repoId
+          nextQuant = normalizeText(row.filename)
+        } else {
+          const path = normalizeText(row.path)
+          if (path) {
+            const normalized = path
+              .replace(/^hf:\/\//u, "")
+              .replace(/^https:\/\/huggingface\.co\//u, "")
+              .replace(/^\/+/u, "")
+            const [base, maybeQuant] = normalized.split(":")
+            nextModelString = normalizeText(base)
+            nextQuant = normalizeText(maybeQuant)
+          }
+        }
+      }
+
+      if (!nextModelString) {
+        continue
+      }
+
+      await this.sql`
+        UPDATE managed_models
+        SET model_str = ${nextModelString},
+            path = ${nextQuant ? `${nextModelString}:${nextQuant}` : nextModelString},
+            quant = ${nextQuant},
+            updated_at = ${Date.now()}
+        WHERE id = ${row.id}
+      `
+    }
   }
 }
 
-export let managedModelRepository: ManagedModelRepository
+export let mlModelRepository: MLModelRepository
 
-export function initializeManagedModelRepositories(sql: SQL) {
-  managedModelRepository = new ManagedModelRepository(sql)
+export function initializeModelRepositories(sql: SQL) {
+  mlModelRepository = new MLModelRepository(sql)
+  void mlModelRepository.backfillLegacyRows()
 }

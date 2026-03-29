@@ -1040,6 +1040,13 @@ function AppsContent({
     })
   }, [query, siloFilteredApps])
 
+  const totalApps = siloFilteredApps.length
+  const visibleApps = filteredApps.length
+  const visibleStackApps = filteredApps.filter((app) => app.managedByStack).length
+  const visibleUnmanagedApps = filteredApps.filter(
+    (app) => !app.managed && !app.managedByStack
+  ).length
+
   return (
     <div className="flex flex-col gap-4">
       <StatGrid
@@ -1073,16 +1080,21 @@ function AppsContent({
 
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="rounded-none">
-              {filteredApps.length} visible
+              {totalApps} total
             </Badge>
-            {filteredApps.filter((app) => app.managedByStack).length > 0 ? (
+            {visibleApps !== totalApps ? (
               <Badge variant="outline" className="rounded-none">
-                {filteredApps.filter((app) => app.managedByStack).length} stack
+                {visibleApps} visible
               </Badge>
             ) : null}
-            {filteredApps.filter((app) => !app.managed && !app.managedByStack).length > 0 ? (
+            {visibleStackApps > 0 ? (
               <Badge variant="outline" className="rounded-none">
-                {filteredApps.filter((app) => !app.managed && !app.managedByStack).length} unmanaged
+                {visibleStackApps} stack
+              </Badge>
+            ) : null}
+            {visibleUnmanagedApps > 0 ? (
+              <Badge variant="outline" className="rounded-none">
+                {visibleUnmanagedApps} unmanaged
               </Badge>
             ) : null}
             <Button variant="outline" size="sm" onClick={onReload}>

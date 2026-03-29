@@ -10,6 +10,7 @@ export type SocketData =
     authenticated?: boolean
   }
   | { kind: "dashboard" }
+  | { kind: "logs"; topic: string }
 
 export type PendingCommand = {
   hostId: string

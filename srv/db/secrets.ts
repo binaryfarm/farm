@@ -2,43 +2,47 @@ import type { SQL } from "bun"
 
 import { decryptValue, encryptValue } from "../crypto"
 import { logActivity } from "./activity"
-import { Model as BaseModel, persistedPayload, Repository } from "./common"
-
-export type SecretRow = {
-  id: string
-  name: string
-  value_encrypted: string
-  created_at: number
-  updated_at: number
-}
+import { hydrateModel, hydrateModels, Model, persistedPayload, Repository } from "./common"
 
 type SecretBinding = {
   secretId: string
   env: string
 }
 
-export class SecretModel extends BaseModel {
+export class Secret extends Model {
+  id: string
   name: string
   value_encrypted: string
+  created_at: number
+  updated_at: number
 
   constructor() {
-    super("", "secrets")
+    super("secrets")
+    this.id = ""
     this.name = ""
     this.value_encrypted = ""
+    this.created_at = 0
+    this.updated_at = 0
+  }
+
+  readValue() {
+    return decryptValue(this.value_encrypted)
+  }
+
+  get value() {
+    return this.readValue()
+  }
+
+  get createdAt() {
+    return this.created_at
+  }
+
+  get updatedAt() {
+    return this.updated_at
   }
 }
 
-function mapSecret(row: SecretRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    value: decryptValue(row.value_encrypted),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  }
-}
-
-function toSecretRow(input: {
+function toPersistedSecret(input: {
   id: string
   name: string
   value: string
@@ -54,9 +58,9 @@ function toSecretRow(input: {
   })
 }
 
-export class SecretRepository extends Repository<SecretModel> {
+export class SecretRepository extends Repository<Secret> {
   constructor(sql: SQL) {
-    super(sql, new SecretModel())
+    super(sql, new Secret())
   }
 
   private async recordActivity(eventType: string, detail: unknown) {
@@ -64,40 +68,40 @@ export class SecretRepository extends Repository<SecretModel> {
   }
 
   async list() {
-    const rows = await this.sql<SecretRow[]>`
+    const rows = await this.sql<Secret[]>`
       SELECT id, name, value_encrypted, created_at, updated_at
       FROM secrets
       ORDER BY name, id
     `
-    return rows.map(mapSecret)
+    return hydrateModels(this.model, rows)
   }
 
   async get(id: string) {
-    const [row] = await this.sql<SecretRow[]>`
+    const [row] = await this.sql<Secret[]>`
       SELECT id, name, value_encrypted, created_at, updated_at
       FROM secrets
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ? mapSecret(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async findByName(name: string) {
     const normalized = name.trim()
-    const [row] = await this.sql<SecretRow[]>`
+    const [row] = await this.sql<Secret[]>`
       SELECT id, name, value_encrypted, created_at, updated_at
       FROM secrets
       WHERE name = ${normalized}
       LIMIT 1
     `
-    return row ? mapSecret(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async create(input: { id?: string; name: string; value: string }) {
     const now = Date.now()
     const id = input.id?.trim() || crypto.randomUUID()
     const name = input.name.trim()
-    const row = toSecretRow({
+    const row = toPersistedSecret({
       id,
       name,
       value: input.value,
@@ -118,7 +122,7 @@ export class SecretRepository extends Repository<SecretModel> {
     }
 
     const name = input.name.trim()
-    const row = toSecretRow({
+    const row = toPersistedSecret({
       id,
       name,
       value: input.value ?? existing.value,

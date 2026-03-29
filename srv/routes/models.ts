@@ -1,39 +1,40 @@
-import {
-  managedModelRepository,
-} from "../db/models"
 import { ensureOperator } from "../auth/session"
+import { mlModelRepository } from "../db/models"
+import type { AppContext, RouteMap } from "./types"
+import { UNAUTHORIZED } from "srv/auth/response"
 
-import {
-  hostRefMap,
-  inferModelsFromApps,
-  toManagedModelResponse,
-} from "../runtime/state"
-import type { AppContext, RouteMap, RoutedRequest } from "./types"
-import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
+function methodNotAllowed() {
+  return Response.json({ ok: false, error: "Method not allowed" }, { status: 405 })
+}
 
-export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
+function normalizeText(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : null
+}
+
+function normalizeModelString(value: string) {
+  return value.trim()
+}
+
+export function registerModelsRoutes(app: RouteMap, _ctx: AppContext) {
   app["/api/models"] = {
     GET: async (request: Request) => {
       if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      const models = (await managedModelRepository.list()).map((model) =>
-        toManagedModelResponse(model, refs)
-      )
-      const inferredModels = await inferModelsFromApps(ctx.hostRuntime, ctx.localHostId)
+      const storedModels = await mlModelRepository.list()
       return Response.json({
-        models,
-        inferredModels,
+        storedModels: storedModels.map((model) => ({
+          id: model.id,
+          name: model.name,
+          modelString: model.readModelString(),
+          quant: model.readQuant(),
+          reference: model.readReference(),
+          createdAt: model.created_at,
+          updatedAt: model.updated_at,
+        })),
         summary: {
-          total: models.length,
-          inferred: inferredModels.length,
-          hosts: new Set(
-            [...models, ...inferredModels]
-              .map((model) => model.hostId)
-              .filter(Boolean)
-          ).size,
+          stored: storedModels.length,
         },
         generatedAt: Date.now(),
       })
@@ -43,40 +44,61 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
         return UNAUTHORIZED()
       }
 
-      if (!(await ctx.isAdminOperator(request))) {
-        return FORBIDDEN("Admin access required")
-      }
-
       try {
-        const body = (await request.json()) as {
-          id?: string
-          name: string
-          provider?: string | null
-          endpoint?: string | null
-          hostId?: string | null
-          appId?: string | null
-          stackId?: string | null
-          source?: string | null
-        }
-        if (!body.name?.trim()) {
+        const body = (await request.json()) as Record<string, unknown>
+        const rawModelString = normalizeText(body.modelString)
+        const quant = normalizeText(body.quant)
+        const name = normalizeText(body.name)
+        const refetch = body.refetch === true
+
+        if (!name) {
           return Response.json(
-            { ok: false, error: "Missing model name" },
+            { ok: false, error: "Model name is required" },
             { status: 400 }
           )
         }
 
-        const model = await managedModelRepository.create(body)
-        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
+        if (!rawModelString) {
+          return Response.json(
+            { ok: false, error: "Model string is required" },
+            { status: 400 }
+          )
+        }
+
+        const modelString = normalizeModelString(rawModelString)
+        const existing = await mlModelRepository.findByName(name)
+        const model =
+          refetch && existing
+            ? await mlModelRepository.updateModel(existing.id, {
+                name,
+                modelString,
+                quant,
+              })
+            : await mlModelRepository.create({
+                name,
+                modelString,
+                quant,
+              })
+
         return Response.json({
           ok: true,
-          model: model ? toManagedModelResponse(model, refs) : null,
+          model: model
+            ? {
+                id: model.id,
+                name: model.name,
+                modelString: model.readModelString(),
+                quant: model.readQuant(),
+                reference: model.readReference(),
+                createdAt: model.created_at,
+                updatedAt: model.updated_at,
+              }
+            : null,
         })
       } catch (error) {
         return Response.json(
           {
             ok: false,
-            error:
-              error instanceof Error ? error.message : "Unable to create model",
+            error: error instanceof Error ? error.message : "Unable to create model",
           },
           { status: 400 }
         )
@@ -85,66 +107,25 @@ export function registerModelsRoutes(app: RouteMap, ctx: AppContext) {
   }
 
   app["/api/models/:id"] = {
-    GET: async (request: RoutedRequest) => {
+    GET: async (request: Request) => {
       if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      const model = await managedModelRepository.get(request.params.id)
-      if (!model) {
-        return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
-      }
-
-      const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
-      return Response.json({ model: toManagedModelResponse(model, refs) })
+      return methodNotAllowed()
     },
-    PATCH: async (request: RoutedRequest) => {
+    PATCH: async () => methodNotAllowed(),
+    DELETE: async (request: Request & { params?: { id?: string } }) => {
       if (!(await ensureOperator(request))) {
         return UNAUTHORIZED()
       }
 
-      if (!(await ctx.isAdminOperator(request))) {
-        return FORBIDDEN("Admin access required")
+      const id = request.params?.id?.trim() || ""
+      if (!id) {
+        return Response.json({ ok: false, error: "Model id is required" }, { status: 400 })
       }
 
-      try {
-        const body = (await request.json()) as {
-          name?: string
-          provider?: string | null
-          endpoint?: string | null
-          hostId?: string | null
-          appId?: string | null
-          stackId?: string | null
-          source?: string | null
-        }
-        const model = await managedModelRepository.updateModel(request.params.id, body)
-        if (!model) {
-          return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
-        }
-
-        const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
-        return Response.json({ ok: true, model: toManagedModelResponse(model, refs) })
-      } catch (error) {
-        return Response.json(
-          {
-            ok: false,
-            error:
-              error instanceof Error ? error.message : "Unable to update model",
-          },
-          { status: 400 }
-        )
-      }
-    },
-    DELETE: async (request: RoutedRequest) => {
-      if (!(await ensureOperator(request))) {
-        return UNAUTHORIZED()
-      }
-
-      if (!(await ctx.isAdminOperator(request))) {
-        return FORBIDDEN("Admin access required")
-      }
-
-      const deleted = await managedModelRepository.remove(request.params.id)
+      const deleted = await mlModelRepository.remove(id)
       if (!deleted) {
         return Response.json({ ok: false, error: "Model not found" }, { status: 404 })
       }

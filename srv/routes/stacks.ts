@@ -1,8 +1,8 @@
 import {
+  ManagedStack,
   managedStackRepository,
 } from "../db/stacks"
 import { managedAppRepository } from "../db/apps"
-import { managedModelRepository } from "../db/models"
 import { ensureOperator, operatorContext, operatorUsername } from "../auth/session"
 import { docker } from "../docker"
 import { parseManagedStackPayload } from "../http/parse"
@@ -12,12 +12,16 @@ import {
   flattenRuntimeContainers,
   hostRefMap,
   selectBestFitHost,
+  toManagedStackHistoryResponse,
   toManagedStackResponse,
 } from "../runtime/state"
 import type { AppContext, RouteMap, RoutedRequest } from "./types"
 import { UNAUTHORIZED } from "srv/auth/response"
 
-function stackRuntime(ctx: AppContext, stack: { hostId: string | null; name: string; id: string }) {
+function stackRuntime(
+  ctx: AppContext,
+  stack: Pick<ManagedStack, "id" | "name"> & { readHostId(): string | null }
+) {
   return flattenRuntimeContainers(ctx.hostRuntime, ctx.localHostId).then((containers) => containers.filter(
     (container) => {
       const namespace =
@@ -25,11 +29,22 @@ function stackRuntime(ctx: AppContext, stack: { hostId: string | null; name: str
         container.labels["com.docker.stack.namespace"] ||
         container.labels["binary-farm.managed-stack-id"]
       return (
-        container.hostId === stack.hostId &&
+        container.hostId === stack.readHostId() &&
         (namespace === stack.name || namespace === stack.id)
       )
     }
   ))
+}
+
+function stackServiceIdentity(container: {
+  name: string
+  labels: Record<string, string>
+}) {
+  return (
+    container.labels["com.docker.compose.service"] ||
+    container.labels["com.docker.swarm.service.name"] ||
+    container.name
+  )
 }
 
 async function reconcileStackApps(
@@ -37,27 +52,40 @@ async function reconcileStackApps(
   stack: {
     id: string
     name: string
-    hostId: string | null
-    desiredStatus: "running" | "stopped"
-    lastDeployedAt: number | null
-    lastDeployedBy: string | null
+    readHostId(): string | null
+    readDesiredStatus(): "running" | "stopped"
+    last_deployed_at: number | null
+    readLastDeployedBy(): string | null
   }
 ) {
   const containers = await stackRuntime(ctx, stack)
   await managedAppRepository.reconcileStackObservedApps({
     stackId: stack.id,
-    hostId: stack.hostId,
-    desiredStatus: stack.desiredStatus,
-    lastDeployedAt: stack.lastDeployedAt,
-    lastDeployedBy: stack.lastDeployedBy,
+    hostId: stack.readHostId(),
+    desiredStatus: stack.readDesiredStatus(),
+    lastDeployedAt: stack.last_deployed_at,
+    lastDeployedBy: stack.readLastDeployedBy(),
     observedApps: containers.map((container) => ({
-      name: container.name,
+      name: stackServiceIdentity(container),
       image: container.image,
       hostId: container.hostId,
       labels: container.labels,
       running: /up|running|healthy/iu.test(container.status),
     })),
   })
+}
+
+async function buildStackRouteResponse(
+  ctx: AppContext,
+  stack: ManagedStack,
+  refs: Awaited<ReturnType<typeof hostRefMap>>
+) {
+  const history = await managedStackRepository.listHistory(stack.id)
+  return {
+    ...(await toManagedStackResponse(stack, refs)),
+    runtime: await stackRuntime(ctx, stack),
+    history: history.map(toManagedStackHistoryResponse),
+  }
 }
 
 export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
@@ -77,11 +105,9 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
 
       const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
       return Response.json({
-        stacks: await Promise.all(stacks.map(async (stack) => ({
-          ...(await toManagedStackResponse(stack, refs)),
-          runtime: await stackRuntime(ctx, stack),
-          history: await managedStackRepository.listHistory(stack.id),
-        }))),
+        stacks: await Promise.all(
+          stacks.map((stack: ManagedStack) => buildStackRouteResponse(ctx, stack, refs))
+        ),
         summary: await managedStackRepository.summary(),
         generatedAt: Date.now(),
       })
@@ -134,11 +160,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
 
       const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
       return Response.json({
-        stack: {
-          ...(await toManagedStackResponse(stack, refs)),
-          runtime: await stackRuntime(ctx, stack),
-          history: await managedStackRepository.listHistory(stack.id),
-        },
+        stack: await buildStackRouteResponse(ctx, stack, refs),
       })
     },
     PATCH: async (request: RoutedRequest) => {
@@ -165,11 +187,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         return Response.json({
           ok: true,
-          stack: {
-            ...(await toManagedStackResponse(stack, refs)),
-            runtime: await stackRuntime(ctx, stack),
-            history: await managedStackRepository.listHistory(stack.id),
-          },
+          stack: await buildStackRouteResponse(ctx, stack, refs),
         })
       } catch (error) {
         return Response.json(
@@ -192,9 +210,9 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         return Response.json({ ok: false, error: "Stack not found" }, { status: 404 })
       }
 
-      if (stack.hostId) {
+      if (stack.readHostId()) {
         try {
-          await ctx.dispatchCommand(stack.hostId, docker.stacks.remove(stack.name))
+          await ctx.dispatchCommand(stack.readHostId()!, docker.stacks.remove(stack.name))
         } catch (error) {
           return Response.json(
             {
@@ -207,15 +225,10 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         }
       }
 
-      const [apps, models] = await Promise.all([
-        managedAppRepository.listByStack(stack.id),
-        managedModelRepository.listByStack(stack.id),
-      ])
-
-      await Promise.all([
-        ...apps.map((managedApp) => managedAppRepository.remove(managedApp.id)),
-        ...models.map((managedModel) => managedModelRepository.remove(managedModel.id)),
-      ])
+      const apps = await managedAppRepository.listByStack(stack.id)
+      await Promise.all(
+        apps.map((managedApp) => managedAppRepository.remove(managedApp.id))
+      )
 
       await managedStackRepository.remove(request.params.id)
       return Response.json({ ok: true })
@@ -234,10 +247,10 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       }
 
       const assignedHostId =
-        stack.hostId ??
+        stack.readHostId() ??
         (await selectBestFitHost(ctx.hostRuntime, ctx.localHostId))?.id ??
         null
-      if (assignedHostId && assignedHostId !== stack.hostId) {
+      if (assignedHostId && assignedHostId !== stack.readHostId()) {
         const updated = await managedStackRepository.updateStack(request.params.id, {
           hostId: assignedHostId,
         })
@@ -246,7 +259,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         }
       }
 
-      const hostId = stack.hostId
+      const hostId = stack.readHostId()
       if (!hostId) {
         return Response.json(
           { ok: false, error: "No online host is available for deployment" },
@@ -271,11 +284,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         }
         const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         const responseStack = deployed
-          ? {
-            ...(await toManagedStackResponse(deployed, refs)),
-            runtime: await stackRuntime(ctx, deployed),
-            history: await managedStackRepository.listHistory(request.params.id),
-          }
+          ? await buildStackRouteResponse(ctx, deployed, refs)
           : null
         return Response.json({
           ok: true,
@@ -331,17 +340,17 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       }
 
       const assignedHostId =
-        stack.hostId ??
+        stack.readHostId() ??
         (await selectBestFitHost(ctx.hostRuntime, ctx.localHostId))?.id ??
         null
-      if (assignedHostId && assignedHostId !== stack.hostId) {
+      if (assignedHostId && assignedHostId !== stack.readHostId()) {
         const updated = await managedStackRepository.updateStack(request.params.id, { hostId: assignedHostId })
         if (updated) {
           stack = updated
         }
       }
 
-      if (!stack.hostId) {
+      if (!stack.readHostId()) {
         return Response.json(
           { ok: false, error: "No online host available" },
           { status: 400 }
@@ -351,7 +360,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
       const username = await operatorUsername(request)
       try {
         const result = await ctx.dispatchCommand(
-          stack.hostId,
+          stack.readHostId()!,
           await ctx.resolveCommandSecrets(await buildStackDeployCommand(stack))
         )
         const deployed = await managedStackRepository.markDeployment(request.params.id, {
@@ -365,11 +374,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         }
         const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         const responseStack = deployed
-          ? {
-            ...(await toManagedStackResponse(deployed, refs)),
-            runtime: await stackRuntime(ctx, deployed),
-            history: await managedStackRepository.listHistory(request.params.id),
-          }
+          ? await buildStackRouteResponse(ctx, deployed, refs)
           : null
         return Response.json({
           ok: true,
@@ -407,7 +412,9 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
 
       return Response.json({
         stackId: stack.id,
-        history: await managedStackRepository.listHistory(stack.id),
+        history: (await managedStackRepository.listHistory(stack.id)).map(
+          toManagedStackHistoryResponse
+        ),
       })
     },
   }
@@ -433,13 +440,13 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         username
       )
 
-      if (!restored?.hostId) {
+      if (!restored?.readHostId()) {
         return Response.json({ ok: false, error: "Unable to restore stack" }, { status: 400 })
       }
 
       try {
         const result = await ctx.dispatchCommand(
-          restored.hostId,
+          restored.readHostId()!,
           await ctx.resolveCommandSecrets(await buildStackDeployCommand(restored))
         )
         const deployed = await managedStackRepository.markDeployment(restored.id, {
@@ -453,11 +460,7 @@ export function registerStacksRoutes(app: RouteMap, ctx: AppContext) {
         }
         const refs = await hostRefMap(ctx.hostRuntime, ctx.localHostId)
         const responseStack = deployed
-          ? {
-            ...(await toManagedStackResponse(deployed, refs)),
-            runtime: await stackRuntime(ctx, deployed),
-            history: await managedStackRepository.listHistory(restored.id),
-          }
+          ? await buildStackRouteResponse(ctx, deployed, refs)
           : null
         return Response.json({
           ok: true,

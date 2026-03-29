@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto"
 
-import { logActivity } from "./activity"
-import { db } from "./db"
+import type { SQL } from "bun"
 
-export type SwarmRow = {
+import { logActivity } from "./activity"
+import { hydrateModel, hydrateModels, Model, persistedPayload, Repository } from "./common"
+
+export class Swarm extends Model {
   id: string
   manager_host_id: string
   swarm_id: string | null
@@ -12,17 +14,38 @@ export type SwarmRow = {
   manager_token: string | null
   created_at: number
   updated_at: number
-}
 
-export type SwarmRecord = {
-  id: string
-  managerHostId: string
-  swarmId: string | null
-  advertiseAddr: string | null
-  workerToken: string | null
-  managerToken: string | null
-  createdAt: number
-  updatedAt: number
+  constructor() {
+    super("swarms")
+    this.id = ""
+    this.manager_host_id = ""
+    this.swarm_id = null
+    this.advertise_addr = null
+    this.worker_token = null
+    this.manager_token = null
+    this.created_at = 0
+    this.updated_at = 0
+  }
+
+  readManagerHostId() {
+    return this.manager_host_id.trim()
+  }
+
+  readSwarmId() {
+    return this.swarm_id?.trim() || null
+  }
+
+  readAdvertiseAddr() {
+    return this.advertise_addr?.trim() || null
+  }
+
+  readWorkerToken() {
+    return this.worker_token?.trim() || null
+  }
+
+  readManagerToken() {
+    return this.manager_token?.trim() || null
+  }
 }
 
 type SwarmInput = {
@@ -38,172 +61,187 @@ type SwarmUpdateInput = Partial<Omit<SwarmInput, "id" | "managerHostId">> & {
   managerHostId?: string
 }
 
-const getSwarmStmt = db.query<SwarmRow, [string]>(`
-  SELECT
-    id,
-    manager_host_id,
-    swarm_id,
-    advertise_addr,
-    worker_token,
-    manager_token,
-    created_at,
-    updated_at
-  FROM swarms
-  WHERE id = ?
-`)
-
-const listSwarmsStmt = db.query<SwarmRow, []>(`
-  SELECT
-    id,
-    manager_host_id,
-    swarm_id,
-    advertise_addr,
-    worker_token,
-    manager_token,
-    created_at,
-    updated_at
-  FROM swarms
-  ORDER BY created_at DESC
-`)
-
-const insertSwarmStmt = db.query(`
-  INSERT INTO swarms (
-    id,
-    manager_host_id,
-    swarm_id,
-    advertise_addr,
-    worker_token,
-    manager_token,
-    created_at,
-    updated_at
-  )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-`)
-
-const updateSwarmStmt = db.query(`
-  UPDATE swarms
-  SET
-    manager_host_id = ?,
-    swarm_id = ?,
-    advertise_addr = ?,
-    worker_token = ?,
-    manager_token = ?,
-    updated_at = ?
-  WHERE id = ?
-`)
-
-const deleteSwarmStmt = db.query(`
-  DELETE FROM swarms
-  WHERE id = ?
-`)
-
-function mapSwarm(row: SwarmRow): SwarmRecord {
-  return {
-    id: row.id,
-    managerHostId: row.manager_host_id,
-    swarmId: row.swarm_id,
-    advertiseAddr: row.advertise_addr,
-    workerToken: row.worker_token,
-    managerToken: row.manager_token,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  }
+function normalizeText(value?: string | null) {
+  const normalized = value?.trim()
+  return normalized ? normalized : null
 }
 
-export function createSwarm(input: SwarmInput) {
-  const now = Date.now()
-  const id = input.id?.trim() || randomUUID()
-  insertSwarmStmt.run(
-    id,
-    input.managerHostId,
-    input.swarmId ?? null,
-    input.advertiseAddr ?? null,
-    input.workerToken ?? null,
-    input.managerToken ?? null,
-    now,
-    now
-  )
-
-  logActivity({
-    eventType: "swarm.created",
-    detail: {
-      swarmId: input.swarmId ?? null,
-      advertiseAddr: input.advertiseAddr ?? null,
-    },
-    hostId: input.managerHostId,
+function toPersistedSwarm(input: {
+  id: string
+  managerHostId: string
+  swarmId: string | null
+  advertiseAddr: string | null
+  workerToken: string | null
+  managerToken: string | null
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    manager_host_id: input.managerHostId,
+    swarm_id: input.swarmId,
+    advertise_addr: input.advertiseAddr,
+    worker_token: input.workerToken,
+    manager_token: input.managerToken,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
   })
-
-  return getSwarm(id)
 }
 
-export function getSwarm(id: string) {
-  const row = getSwarmStmt.get(id)
-  return row ? mapSwarm(row) : null
-}
-
-export function listSwarms() {
-  return listSwarmsStmt.all().map(mapSwarm)
-}
-
-export function updateSwarm(id: string, input: SwarmUpdateInput) {
-  const current = getSwarm(id)
-  if (!current) {
-    return null
+export class SwarmRepository extends Repository<Swarm> {
+  constructor(sql: SQL) {
+    super(sql, new Swarm())
   }
 
-  const next: SwarmRecord = {
-    ...current,
-    managerHostId: input.managerHostId ?? current.managerHostId,
-    swarmId: input.swarmId === undefined ? current.swarmId : input.swarmId,
-    advertiseAddr:
-      input.advertiseAddr === undefined
-        ? current.advertiseAddr
-        : input.advertiseAddr,
-    workerToken:
-      input.workerToken === undefined ? current.workerToken : input.workerToken,
-    managerToken:
-      input.managerToken === undefined
-        ? current.managerToken
-        : input.managerToken,
-    updatedAt: Date.now(),
+  async list() {
+    return hydrateModels(this.model, await this.sql<Swarm[]>`
+      SELECT
+        id,
+        manager_host_id,
+        swarm_id,
+        advertise_addr,
+        worker_token,
+        manager_token,
+        created_at,
+        updated_at
+      FROM swarms
+      ORDER BY created_at DESC
+    `)
   }
 
-  updateSwarmStmt.run(
-    next.managerHostId,
-    next.swarmId,
-    next.advertiseAddr,
-    next.workerToken,
-    next.managerToken,
-    next.updatedAt,
-    id
-  )
+  async get(id: string) {
+    const [row] = await this.sql<Swarm[]>`
+      SELECT
+        id,
+        manager_host_id,
+        swarm_id,
+        advertise_addr,
+        worker_token,
+        manager_token,
+        created_at,
+        updated_at
+      FROM swarms
+      WHERE id = ${id}
+      LIMIT 1
+    `
+    return hydrateModel(this.model, row ?? null)
+  }
 
-  logActivity({
-    eventType: "swarm.updated",
-    detail: {
-      swarmId: next.swarmId,
-      advertiseAddr: next.advertiseAddr,
-    },
-    hostId: next.managerHostId,
-  })
+  async create(input: SwarmInput) {
+    const managerHostId = input.managerHostId.trim()
+    if (!managerHostId) {
+      throw new Error("managerHostId is required")
+    }
 
-  return getSwarm(id)
+    const now = Date.now()
+    const id = input.id?.trim() || randomUUID()
+    const row = toPersistedSwarm({
+      id,
+      managerHostId,
+      swarmId: normalizeText(input.swarmId),
+      advertiseAddr: normalizeText(input.advertiseAddr),
+      workerToken: normalizeText(input.workerToken),
+      managerToken: normalizeText(input.managerToken),
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    await this.sql`
+      INSERT INTO swarms ${this.sql(row)}
+    `
+
+    const created = await this.get(id)
+    await logActivity({
+      eventType: "swarm.created",
+      detail: {
+        swarmId: created?.readSwarmId() ?? null,
+        advertiseAddr: created?.readAdvertiseAddr() ?? null,
+      },
+      hostId: managerHostId,
+    })
+    return created
+  }
+
+  async updateSwarm(id: string, input: SwarmUpdateInput) {
+    const current = await this.get(id)
+    if (!current) {
+      return null
+    }
+
+    const row = toPersistedSwarm({
+      id,
+      managerHostId: normalizeText(input.managerHostId) ?? current.readManagerHostId(),
+      swarmId:
+        input.swarmId === undefined ? current.readSwarmId() : normalizeText(input.swarmId),
+      advertiseAddr:
+        input.advertiseAddr === undefined
+          ? current.readAdvertiseAddr()
+          : normalizeText(input.advertiseAddr),
+      workerToken:
+        input.workerToken === undefined
+          ? current.readWorkerToken()
+          : normalizeText(input.workerToken),
+      managerToken:
+        input.managerToken === undefined
+          ? current.readManagerToken()
+          : normalizeText(input.managerToken),
+      createdAt: current.created_at,
+      updatedAt: Date.now(),
+    })
+
+    await this.sql`
+      UPDATE swarms
+      SET ${this.sql(
+        persistedPayload.pick(
+          row,
+          "manager_host_id",
+          "swarm_id",
+          "advertise_addr",
+          "worker_token",
+          "manager_token",
+          "updated_at"
+        )
+      )}
+      WHERE id = ${id}
+    `
+
+    const updated = await this.get(id)
+    await logActivity({
+      eventType: "swarm.updated",
+      detail: {
+        swarmId: updated?.readSwarmId() ?? null,
+        advertiseAddr: updated?.readAdvertiseAddr() ?? null,
+      },
+      hostId: updated?.readManagerHostId() ?? current.readManagerHostId(),
+    })
+    return updated
+  }
+
+  async remove(id: string) {
+    const current = await this.get(id)
+    if (!current) {
+      return false
+    }
+
+    await this.sql`
+      DELETE FROM swarms
+      WHERE id = ${id}
+    `
+
+    await logActivity({
+      eventType: "swarm.deleted",
+      detail: {
+        swarmId: current.readSwarmId(),
+        advertiseAddr: current.readAdvertiseAddr(),
+      },
+      hostId: current.readManagerHostId(),
+    })
+    return true
+  }
 }
 
-export function deleteSwarm(id: string) {
-  const current = getSwarm(id)
-  if (!current) {
-    return false
-  }
+export let swarmRepository: SwarmRepository
 
-  deleteSwarmStmt.run(id)
-  logActivity({
-    eventType: "swarm.deleted",
-    detail: {
-      swarmId: current.swarmId,
-      advertiseAddr: current.advertiseAddr,
-    },
-    hostId: current.managerHostId,
-  })
-  return true
+export function initializeSwarmRepositories(sql: SQL) {
+  swarmRepository = new SwarmRepository(sql)
 }

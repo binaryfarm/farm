@@ -1,18 +1,17 @@
 import type { SQL } from "bun"
 
+import { parseJson } from "../parse-json"
 import type { SecretEnvBinding } from "../docker"
 import type {
   ManagedDesiredStatus,
-  ManagedStack,
-  ManagedStackHistoryRecord,
   ManagedStackInput,
   ManagedStackSummary,
   ManagedStackUpdateInput,
 } from "./db"
 import { logActivity } from "./activity"
-import { Model, persistedPayload, Repository } from "./common"
+import { hydrateModel, hydrateModels, Model, persistedPayload, Repository } from "./common"
 
-export type ManagedStackRow = {
+export class ManagedStack extends Model {
   id: string
   name: string
   host_id: string | null
@@ -26,40 +25,10 @@ export type ManagedStackRow = {
   last_deployed_by: string | null
   created_at: number
   updated_at: number
-}
-
-export type ManagedStackDefinitionRow = {
-  stack_id: string
-  deployed_compose_yaml: string | null
-  deployed_env_json: string | null
-  deployed_secret_env_json: string | null
-  created_at: number
-  updated_at: number
-  deployed_at: number | null
-}
-
-export type ManagedStackHistoryRow = {
-  id: number
-  stack_id: string
-  reason: string
-  snapshot_json: string
-  created_at: number
-}
-
-export class ManagedStackModel extends Model {
-  name: string
-  host_id: string | null
-  silo_id: string | null
-  compose_yaml: string
-  env_json: string
-  secret_env_json: string
-  desired_status: string
-  last_deployed_at: number | null
-  last_deploy_error: string | null
-  last_deployed_by: string | null
 
   constructor() {
-    super("", "managed_stacks")
+    super("managed_stacks")
+    this.id = ""
     this.name = ""
     this.host_id = null
     this.silo_id = null
@@ -70,44 +39,112 @@ export class ManagedStackModel extends Model {
     this.last_deployed_at = null
     this.last_deploy_error = null
     this.last_deployed_by = null
+    this.created_at = 0
+    this.updated_at = 0
+  }
+
+  readHostId() {
+    return normalizeHostId(this.host_id)
+  }
+
+  readSiloId() {
+    return normalizeHostId(this.silo_id)
+  }
+
+  readEnv() {
+    return parseJson<Record<string, string>>(this.env_json, {})
+  }
+
+  readSecretEnv() {
+    return parseJson<SecretEnvBinding[]>(this.secret_env_json, [])
+  }
+
+  readDesiredStatus(): ManagedDesiredStatus {
+    return parseManagedDesiredStatus(this.desired_status)
+  }
+
+  readLastDeployedBy() {
+    return normalizeHostId(this.last_deployed_by)
   }
 }
 
-export class StackDefinitionModel extends Model {
+export class StackDefinition extends Model {
   stack_id: string
   deployed_compose_yaml: string | null
   deployed_env_json: string | null
   deployed_secret_env_json: string | null
+  created_at: number
+  updated_at: number
   deployed_at: number | null
 
   constructor() {
-    super("", "stack_definitions")
+    super("stack_definitions")
     this.stack_id = ""
     this.deployed_compose_yaml = null
     this.deployed_env_json = null
     this.deployed_secret_env_json = null
+    this.created_at = 0
+    this.updated_at = 0
     this.deployed_at = null
+  }
+
+  readEnv() {
+    return parseJson<Record<string, string>>(this.deployed_env_json, {})
+  }
+
+  readSecretEnv() {
+    return parseJson<SecretEnvBinding[]>(this.deployed_secret_env_json, [])
+  }
+
+  readComposeYaml() {
+    return this.deployed_compose_yaml ?? ""
   }
 }
 
-export class StackHistoryModel extends Model {
+export class StackHistory extends Model {
+  id: number
   stack_id: string
   reason: string
   snapshot_json: string
+  created_at: number
 
   constructor() {
-    super("", "managed_stack_history")
+    super("managed_stack_history")
+    this.id = 0
     this.stack_id = ""
     this.reason = ""
     this.snapshot_json = ""
+    this.created_at = 0
   }
-}
 
-function parseJson<T>(value: string | null): T | null
-function parseJson<T>(value: string | null, fallback: T): T
-function parseJson<T>(value: string | null, fallback?: T): T | null {
-  if (!value) return fallback ?? null
-  try { return JSON.parse(value) as T } catch { return fallback ?? null }
+  readStackId() {
+    return this.stack_id
+  }
+
+  readCreatedAt() {
+    return this.created_at
+  }
+
+  readSnapshot() {
+    return Object.assign(
+      new ManagedStack(),
+      parseJson<object>(this.snapshot_json) ?? {
+        id: this.stack_id,
+        name: "",
+        host_id: null,
+        silo_id: null,
+        compose_yaml: "",
+        env_json: "{}",
+        secret_env_json: "[]",
+        desired_status: "running",
+        last_deployed_at: null,
+        last_deploy_error: null,
+        last_deployed_by: null,
+        created_at: this.created_at,
+        updated_at: this.created_at,
+      }
+    )
+  }
 }
 
 function normalizeHostId(value?: string | null) {
@@ -146,70 +183,14 @@ function normalizeBindingInput(input: SecretEnvBinding[] | null | undefined) {
     .filter((binding) => binding.secretId && binding.env)
 }
 
-function mapManagedStack(row: ManagedStackRow): ManagedStack {
-  return {
-    id: row.id,
-    name: row.name,
-    hostId: normalizeHostId(row.host_id),
-    siloId: row.silo_id ?? null,
-    composeYaml: row.compose_yaml,
-    env: parseJson<Record<string, string>>(row.env_json, {}),
-    secretEnv: parseJson<SecretEnvBinding[]>(row.secret_env_json, []),
-    desiredStatus: parseManagedDesiredStatus(row.desired_status),
-    lastDeployedAt: row.last_deployed_at,
-    lastDeployError: row.last_deploy_error,
-    lastDeployedBy: normalizeHostId(row.last_deployed_by),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  }
-}
-
-function parseManagedStackDefinition(row: ManagedStackDefinitionRow) {
-  return {
-    composeYaml: row.deployed_compose_yaml ?? "",
-    env: parseJson<Record<string, string>>(row.deployed_env_json, {}),
-    secretEnv: parseJson<SecretEnvBinding[]>(row.deployed_secret_env_json, []),
-    deployedAt: row.deployed_at,
-  }
-}
-
-function parseManagedStackHistory(
-  row: ManagedStackHistoryRow
-): ManagedStackHistoryRecord {
-  return {
-    id: row.id,
-    stackId: row.stack_id,
-    reason: row.reason,
-    createdAt: row.created_at,
-    snapshot: parseJson<ManagedStack>(row.snapshot_json) ?? {
-      id: row.stack_id,
-      name: "",
-      hostId: null,
-      siloId: null,
-      composeYaml: "",
-      env: {},
-      secretEnv: [],
-      desiredStatus: "running",
-      lastDeployedAt: null,
-      lastDeployError: null,
-      lastDeployedBy: null,
-      createdAt: row.created_at,
-      updatedAt: row.created_at,
-    },
-  }
-}
-
 function summarizeManagedStacks(stacks: ManagedStack[]): ManagedStackSummary {
   return {
     total: stacks.length,
-    running: stacks.filter((stack) => stack.desiredStatus === "running").length,
-    stopped: stacks.filter((stack) => stack.desiredStatus === "stopped").length,
-    hosted: stacks.filter((stack) => Boolean(stack.hostId)).length,
-    withSecrets: stacks.filter((stack) => stack.secretEnv.length > 0).length,
-    composeChars: stacks.reduce(
-      (sum, stack) => sum + stack.composeYaml.length,
-      0
-    ),
+    running: stacks.filter((stack) => stack.readDesiredStatus() === "running").length,
+    stopped: stacks.filter((stack) => stack.readDesiredStatus() === "stopped").length,
+    hosted: stacks.filter((stack) => Boolean(stack.readHostId())).length,
+    withSecrets: stacks.filter((stack) => stack.readSecretEnv().length > 0).length,
+    composeChars: stacks.reduce((sum, stack) => sum + stack.compose_yaml.length, 0),
   }
 }
 
@@ -220,7 +201,7 @@ function nextManagedStackId(name: string) {
     .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
 }
 
-function toManagedStackRow(input: {
+function toPersistedManagedStack(input: {
   id: string
   name: string
   hostId: string | null
@@ -250,9 +231,9 @@ function toManagedStackRow(input: {
   })
 }
 
-export class ManagedStackRepository extends Repository<ManagedStackModel> {
+export class ManagedStackRepository extends Repository<ManagedStack> {
   constructor(sql: SQL) {
-    super(sql, new ManagedStackModel())
+    super(sql, new ManagedStack())
   }
 
   private async ensureHostExists(hostId: string | null) {
@@ -287,7 +268,7 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
 
   private async saveDefinition(sql: SQL, stack: ManagedStack, deployedAt: number | null) {
     const now = Date.now()
-    const [existing] = await sql<ManagedStackDefinitionRow[]>`
+    const [existing] = await sql<StackDefinition[]>`
       SELECT stack_id, deployed_compose_yaml, deployed_env_json, deployed_secret_env_json, created_at, updated_at, deployed_at
       FROM stack_definitions
       WHERE stack_id = ${stack.id}
@@ -295,9 +276,9 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     `
     const row = persistedPayload.from({
       stack_id: stack.id,
-      deployed_compose_yaml: stack.composeYaml,
-      deployed_env_json: JSON.stringify(stack.env),
-      deployed_secret_env_json: JSON.stringify(stack.secretEnv),
+      deployed_compose_yaml: stack.compose_yaml,
+      deployed_env_json: JSON.stringify(stack.readEnv()),
+      deployed_secret_env_json: JSON.stringify(stack.readSecretEnv()),
       created_at: existing?.created_at ?? now,
       updated_at: now,
       deployed_at: deployedAt,
@@ -314,12 +295,12 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
   }
 
   async list() {
-    const rows = await this.sql<ManagedStackRow[]>`
+    const rows = await this.sql<ManagedStack[]>`
       SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
       FROM managed_stacks
       ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
     `
-    return rows.map(mapManagedStack)
+    return hydrateModels(this.model, rows)
   }
 
   async listBySilos(siloIds: string[]) {
@@ -327,23 +308,23 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     if (normalized.length === 0) {
       return []
     }
-    const rows = await this.sql<ManagedStackRow[]>`
+    const rows = await this.sql<ManagedStack[]>`
       SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
       FROM managed_stacks
       WHERE silo_id IN ${this.sql(normalized)}
       ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
     `
-    return rows.map(mapManagedStack)
+    return hydrateModels(this.model, rows)
   }
 
   async get(id: string) {
-    const [row] = await this.sql<ManagedStackRow[]>`
+    const [row] = await this.sql<ManagedStack[]>`
       SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
       FROM managed_stacks
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ? mapManagedStack(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async create(input: ManagedStackInput) {
@@ -362,7 +343,7 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       throw new Error("Compose YAML is required")
     }
 
-    const row = toManagedStackRow({
+    const row = toPersistedManagedStack({
       id,
       name,
       hostId,
@@ -400,11 +381,11 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     }
 
     const name = (input.name ?? existing.name).trim()
-    const hostId = normalizeHostId(input.hostId ?? existing.hostId)
-    const composeYaml = (input.composeYaml ?? existing.composeYaml).trim()
-    const env = input.env ?? existing.env
-    const secretEnv = input.secretEnv ?? existing.secretEnv
-    const desiredStatus = input.desiredStatus ?? existing.desiredStatus
+    const hostId = normalizeHostId(input.hostId ?? existing.readHostId())
+    const composeYaml = (input.composeYaml ?? existing.compose_yaml).trim()
+    const env = input.env ?? existing.readEnv()
+    const secretEnv = input.secretEnv ?? existing.readSecretEnv()
+    const desiredStatus = input.desiredStatus ?? existing.readDesiredStatus()
 
     if (!name) {
       throw new Error("Stack name is required")
@@ -414,7 +395,7 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       throw new Error("Compose YAML is required")
     }
 
-    const row = toManagedStackRow({
+    const row = toPersistedManagedStack({
       id,
       name,
       hostId,
@@ -422,9 +403,9 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       env: normalizeStringRecordInput(env),
       secretEnv: normalizeBindingInput(secretEnv),
       desiredStatus,
-      lastDeployedAt: existing.lastDeployedAt,
-      lastDeployError: existing.lastDeployError,
-      lastDeployedBy: existing.lastDeployedBy,
+      lastDeployedAt: existing.last_deployed_at,
+      lastDeployError: existing.last_deploy_error,
+      lastDeployedBy: existing.readLastDeployedBy(),
       updatedAt: Date.now(),
     })
 
@@ -480,10 +461,10 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       DELETE FROM managed_stacks
       WHERE id = ${id}
     `
-    await this.recordActivity(existing.hostId, "stack.deleted", {
+    await this.recordActivity(existing.readHostId(), "stack.deleted", {
       id,
       name: existing.name,
-      hostId: existing.hostId,
+      hostId: existing.readHostId(),
     })
     return true
   }
@@ -493,33 +474,33 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
   }
 
   async getDefinition(stackId: string) {
-    const [row] = await this.sql<ManagedStackDefinitionRow[]>`
+    const [row] = await this.sql<StackDefinition[]>`
       SELECT stack_id, deployed_compose_yaml, deployed_env_json, deployed_secret_env_json, created_at, updated_at, deployed_at
       FROM stack_definitions
       WHERE stack_id = ${stackId}
       LIMIT 1
     `
-    return row ? parseManagedStackDefinition(row) : null
+    return hydrateModel(new StackDefinition(), row ?? null)
   }
 
   async listHistory(stackId: string) {
-    const rows = await this.sql<ManagedStackHistoryRow[]>`
+    const rows = await this.sql<StackHistory[]>`
       SELECT id, stack_id, reason, snapshot_json, created_at
       FROM managed_stack_history
       WHERE stack_id = ${stackId}
       ORDER BY created_at DESC, id DESC
     `
-    return rows.map(parseManagedStackHistory)
+    return hydrateModels(new StackHistory(), rows)
   }
 
   async getHistory(stackId: string, historyId: number) {
-    const [row] = await this.sql<ManagedStackHistoryRow[]>`
+    const [row] = await this.sql<StackHistory[]>`
       SELECT id, stack_id, reason, snapshot_json, created_at
       FROM managed_stack_history
       WHERE id = ${historyId} AND stack_id = ${stackId}
       LIMIT 1
     `
-    return row ? parseManagedStackHistory(row) : null
+    return hydrateModel(new StackHistory(), row ?? null)
   }
 
   async markDeployment(
@@ -540,18 +521,18 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       typeof input.deployedAt === "number" && !input.lastDeployError
     const persistedDeployedAt = successfulDeployment
       ? input.deployedAt ?? Date.now()
-      : existing.lastDeployedAt ?? null
-    const row = toManagedStackRow({
+      : existing.last_deployed_at ?? null
+    const row = toPersistedManagedStack({
       id,
       name: existing.name,
-      hostId: existing.hostId,
-      composeYaml: existing.composeYaml,
-      env: existing.env,
-      secretEnv: existing.secretEnv,
-      desiredStatus: existing.desiredStatus,
+      hostId: existing.readHostId(),
+      composeYaml: existing.compose_yaml,
+      env: existing.readEnv(),
+      secretEnv: existing.readSecretEnv(),
+      desiredStatus: existing.readDesiredStatus(),
       lastDeployedAt: persistedDeployedAt,
       lastDeployError: input.lastDeployError ?? null,
-      lastDeployedBy: input.lastDeployedBy ?? existing.lastDeployedBy,
+      lastDeployedBy: input.lastDeployedBy ?? existing.readLastDeployedBy(),
       updatedAt: Date.now(),
     })
 
@@ -571,13 +552,13 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
         WHERE id = ${id}
       `
 
-      const [updatedRow] = await tx<ManagedStackRow[]>`
+      const [updatedStack] = await tx<ManagedStack[]>`
         SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
         FROM managed_stacks
         WHERE id = ${id}
         LIMIT 1
       `
-      updated = updatedRow ? mapManagedStack(updatedRow) : null
+      updated = updatedStack ?? null
 
       if (updated && successfulDeployment) {
         await this.saveDefinition(tx, updated, persistedDeployedAt)
@@ -585,10 +566,10 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       }
     })
 
-    await this.recordActivity(existing.hostId, "stack.deployed", {
+    await this.recordActivity(existing.readHostId(), "stack.deployed", {
       id,
       name: existing.name,
-      hostId: existing.hostId,
+      hostId: existing.readHostId(),
       deployedAt: successfulDeployment ? persistedDeployedAt : null,
       deployedBy: input.lastDeployedBy ?? null,
       error: input.lastDeployError ?? null,
@@ -607,22 +588,22 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       return null
     }
 
-    const snapshot = history.snapshot
+    const snapshot = history.readSnapshot()
     const existing = await this.get(id)
     if (!existing) {
       return null
     }
-    const row = toManagedStackRow({
+    const row = toPersistedManagedStack({
       id,
       name: snapshot.name,
-      hostId: snapshot.hostId,
-      composeYaml: snapshot.composeYaml,
-      env: snapshot.env,
-      secretEnv: snapshot.secretEnv,
-      desiredStatus: snapshot.desiredStatus,
-      lastDeployedAt: existing.lastDeployedAt,
+      hostId: snapshot.readHostId(),
+      composeYaml: snapshot.compose_yaml,
+      env: snapshot.readEnv(),
+      secretEnv: snapshot.readSecretEnv(),
+      desiredStatus: snapshot.readDesiredStatus(),
+      lastDeployedAt: existing.last_deployed_at,
       lastDeployError: null,
-      lastDeployedBy: deployedBy ?? existing.lastDeployedBy,
+      lastDeployedBy: deployedBy ?? existing.readLastDeployedBy(),
       updatedAt: Date.now(),
     })
 
@@ -646,7 +627,7 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
       WHERE id = ${id}
     `
 
-    await this.recordActivity(snapshot.hostId, "stack.rollback", {
+    await this.recordActivity(snapshot.readHostId(), "stack.rollback", {
       id,
       historyId: history.id,
       deployedBy: deployedBy ?? null,

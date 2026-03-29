@@ -2,27 +2,11 @@ import { randomUUID } from "node:crypto"
 
 import { ensureOperator } from "../auth/session"
 import { logActivity } from "../db/db"
+import { normalizeOperatorRole } from "../db/users"
 import { controlPlaneStateRepository } from "../db/system"
+import { registryRepository } from "../db/registry"
 import { verifyOperatorCredentials } from "../security"
 import type { AppContext, RouteMap } from "../routes/types"
-import {
-  countBlobReferences,
-  countManifestTags,
-  deleteRegistryBlob,
-  deleteRegistryManifest,
-  deleteRegistryTag,
-  getRegistryBlob,
-  getRegistryImage,
-  getRegistryManifestByReference,
-  incrementRegistryBlobPull,
-  incrementRegistryManifestPull,
-  listManifestBlobDigests,
-  listRegistryImages,
-  listRegistryRepositories,
-  listRegistryTags,
-  putRegistryBlob,
-  putRegistryManifest,
-} from "../db/registry"
 import {
   appendUploadChunk,
   cacheBlobBytes,
@@ -145,7 +129,7 @@ async function authenticateRegistryRequest(
     id: user.id,
     username: user.username,
     email: user.email,
-    role: user.role,
+    role: normalizeOperatorRole(user.role),
   }
 }
 
@@ -337,7 +321,7 @@ async function tryCacheUpstreamManifest(repository: string, reference: string) {
     response.headers.get("content-type") || DEFAULT_MANIFEST_MEDIA_TYPE
   const stored = await cacheManifestBytes(repository, digest, body, mediaType)
   const refs = parseManifestReferences(body)
-  putRegistryManifest({
+  await registryRepository.putManifest({
     repository,
     digest,
     mediaType,
@@ -347,7 +331,7 @@ async function tryCacheUpstreamManifest(repository: string, reference: string) {
     tag: reference.includes(":") ? null : reference,
     blobDigests: refs,
   })
-  return getRegistryManifestByReference(repository, reference)
+  return await registryRepository.getManifestByReference(repository, reference)
 }
 
 async function tryCacheUpstreamBlob(repository: string, digest: string) {
@@ -364,13 +348,13 @@ async function tryCacheUpstreamBlob(repository: string, digest: string) {
 
   const bytes = new Uint8Array(await response.arrayBuffer())
   const stored = await cacheBlobBytes(digest, bytes)
-  putRegistryBlob({
+  await registryRepository.putBlob({
     digest,
     mediaType: response.headers.get("content-type"),
     size: bytes.length,
     storageKey: stored.storageKey,
   })
-  return getRegistryBlob(digest)
+  return await registryRepository.getBlob(digest)
 }
 
 async function handleManifestGet(
@@ -379,7 +363,7 @@ async function handleManifestGet(
   reference: string
 ) {
   const cached =
-    getRegistryManifestByReference(repository, reference) ||
+    await registryRepository.getManifestByReference(repository, reference) ||
     (await tryCacheUpstreamManifest(repository, reference))
 
   if (!cached) {
@@ -389,7 +373,7 @@ async function handleManifestGet(
     })
   }
 
-  incrementRegistryManifestPull(cached.repository, cached.digest)
+  await registryRepository.incrementManifestPull(cached.repository, cached.digest)
   const stored = await getManifestBody(cached.storageKey, cached.mediaType)
   if (!stored) {
     return registryError(404, "MANIFEST_UNKNOWN", "Manifest storage missing", {
@@ -429,7 +413,9 @@ async function handleManifestPut(
     request.headers.get("content-type") || DEFAULT_MANIFEST_MEDIA_TYPE
   const refs = parseManifestReferences(body)
   for (const ref of refs) {
-    const exists = getRegistryBlob(ref.digest) || (await tryCacheUpstreamBlob(repository, ref.digest))
+    const exists =
+      await registryRepository.getBlob(ref.digest) ||
+      (await tryCacheUpstreamBlob(repository, ref.digest))
     if (!exists) {
       return registryError(400, "BLOB_UNKNOWN", "Referenced blob not found", {
         repository,
@@ -439,7 +425,7 @@ async function handleManifestPut(
   }
 
   const stored = await putManifestBody(repository, digest, body, mediaType)
-  putRegistryManifest({
+  await registryRepository.putManifest({
     repository,
     digest,
     mediaType,
@@ -464,7 +450,9 @@ async function handleBlobGet(
   repository: string,
   digest: string
 ) {
-  const cached = getRegistryBlob(digest) || (await tryCacheUpstreamBlob(repository, digest))
+  const cached =
+    await registryRepository.getBlob(digest) ||
+    (await tryCacheUpstreamBlob(repository, digest))
   if (!cached) {
     return registryError(404, "BLOB_UNKNOWN", "Blob not found", {
       repository,
@@ -472,7 +460,7 @@ async function handleBlobGet(
     })
   }
 
-  incrementRegistryBlobPull(digest)
+  await registryRepository.incrementBlobPull(digest)
   const stored = await getBlobBody(cached.storageKey, cached.mediaType)
   if (!stored) {
     return registryError(404, "BLOB_UNKNOWN", "Blob storage missing", {
@@ -548,7 +536,7 @@ async function handleBlobUploadPut(request: Request, repository: string, uuid: s
   }
 
   const stored = await finalizeBlobUpload(uuid, digest)
-  putRegistryBlob({
+  await registryRepository.putBlob({
     digest,
     mediaType: request.headers.get("content-type"),
     size: stored.size,
@@ -599,7 +587,7 @@ export async function handleRegistryRequest(request: Request) {
         headers: registryHeaders(),
       })
     case "catalog": {
-      const { repositories } = listRegistryRepositories(500, 0)
+      const { repositories } = await registryRepository.listRepositories(500, 0)
       const paged = paginateValues(repositories, request)
       return registryJson({ repositories: paged.items }, {
         headers: paged.last
@@ -612,7 +600,10 @@ export async function handleRegistryRequest(request: Request) {
       })
     }
     case "tags": {
-      const paged = paginateValues(listRegistryTags(route.repository), request)
+      const paged = paginateValues(
+        await registryRepository.listTags(route.repository),
+        request
+      )
       return registryJson({
         name: route.repository,
         tags: paged.items,
@@ -663,7 +654,7 @@ export async function handleRegistryRequest(request: Request) {
 }
 
 async function deleteRegistryReference(repository: string, reference: string) {
-  const manifest = getRegistryImage(repository, reference)
+  const manifest = await registryRepository.getImage(repository, reference)
   if (!manifest) {
     return registryError(404, "MANIFEST_UNKNOWN", "Manifest not found", {
       repository,
@@ -672,32 +663,32 @@ async function deleteRegistryReference(repository: string, reference: string) {
   }
 
   if (reference.includes(":")) {
-    deleteRegistryManifest(repository, manifest.digest)
+    await registryRepository.deleteManifest(repository, manifest.digest)
   } else {
-    deleteRegistryTag(repository, reference)
-    if (countManifestTags(repository, manifest.digest) > 0) {
+    await registryRepository.deleteTag(repository, reference)
+    if (await registryRepository.countManifestTags(repository, manifest.digest) > 0) {
       return new Response(null, {
         status: 202,
         headers: registryHeaders(),
       })
     }
 
-    deleteRegistryManifest(repository, manifest.digest)
+    await registryRepository.deleteManifest(repository, manifest.digest)
   }
 
   await deleteManifestBody(manifest.storageKey)
-  for (const blob of listManifestBlobDigests(repository, manifest.digest)) {
-    if (countBlobReferences(blob.digest) > 0) {
+  for (const blob of await registryRepository.listManifestBlobDigests(repository, manifest.digest)) {
+    if (await registryRepository.countBlobReferences(blob.digest) > 0) {
       continue
     }
 
-    const record = getRegistryBlob(blob.digest)
+    const record = await registryRepository.getBlob(blob.digest)
     if (!record) {
       continue
     }
 
     await deleteBlobBody(record.storageKey)
-    deleteRegistryBlob(blob.digest)
+    await registryRepository.deleteBlob(blob.digest)
   }
 
   await logActivity({
@@ -725,7 +716,7 @@ export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
       const url = new URL(request.url)
       const page = Number(url.searchParams.get("page") || 1)
       const pageSize = Number(url.searchParams.get("pageSize") || 25)
-      return registryJson(listRegistryImages(page, pageSize))
+      return registryJson(await registryRepository.listImages(page, pageSize))
     },
   }
 
@@ -742,7 +733,7 @@ export function registerRegistryRoutes(app: RouteMap, ctx: AppContext) {
         return registryError(400, "NAME_INVALID", "Missing repository or reference")
       }
 
-      const image = getRegistryImage(repository, reference)
+      const image = await registryRepository.getImage(repository, reference)
       if (!image) {
         return registryError(404, "MANIFEST_UNKNOWN", "Image not found")
       }

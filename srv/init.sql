@@ -71,11 +71,8 @@ CREATE TABLE IF NOT EXISTS managed_stack_history (
 CREATE TABLE IF NOT EXISTS managed_models (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
-  provider TEXT,
-  endpoint TEXT,
-  host_id TEXT,
-  app_id TEXT,
-  stack_id TEXT,
+  model_str TEXT NOT NULL,
+  quant TEXT,
   source TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -190,9 +187,7 @@ CREATE INDEX IF NOT EXISTS idx_managed_apps_host_id ON managed_apps (host_id);
 CREATE INDEX IF NOT EXISTS idx_managed_apps_desired_status ON managed_apps (desired_status);
 CREATE INDEX IF NOT EXISTS idx_managed_stacks_host_id ON managed_stacks (host_id);
 CREATE INDEX IF NOT EXISTS idx_managed_stacks_desired_status ON managed_stacks (desired_status);
-CREATE INDEX IF NOT EXISTS idx_managed_models_host_id ON managed_models (host_id);
-CREATE INDEX IF NOT EXISTS idx_managed_models_app_id ON managed_models (app_id);
-CREATE INDEX IF NOT EXISTS idx_managed_models_stack_id ON managed_models (stack_id);
+CREATE INDEX IF NOT EXISTS idx_managed_models_source ON managed_models (source);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_users_email_unique ON operator_users (email);
 CREATE INDEX IF NOT EXISTS idx_registry_manifests_repository_updated_at ON registry_manifests (repository, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_registry_manifest_blobs_blob_digest ON registry_manifest_blobs (blob_digest);

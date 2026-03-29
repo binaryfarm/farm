@@ -1,8 +1,30 @@
 import type { SQL } from "bun"
 
-import { Model } from "./Model"
+export function hydrateModel<TModel extends { __tablename__: string }>(
+  model: TModel,
+  row: TModel | null
+): TModel | null {
+  if (!row) {
+    return null
+  }
 
-export class Repository<TModel extends Model> {
+  return Object.assign(
+    Object.create(Object.getPrototypeOf(model)),
+    model,
+    row
+  ) as TModel
+}
+
+export function hydrateModels<TModel extends { __tablename__: string }>(
+  model: TModel,
+  rows: TModel[]
+): TModel[] {
+  return rows
+    .map((row) => hydrateModel(model, row))
+    .filter((row): row is TModel => Boolean(row))
+}
+
+export class Repository<TModel extends { __tablename__: string }> {
   protected readonly sql: SQL
   protected readonly model: TModel
 
@@ -19,11 +41,11 @@ export class Repository<TModel extends Model> {
   ): Promise<TModel[]> {
     const whereFragment = this.buildWhere(where)
     const [tableName] = this.splitTable(this.model)
-    return await this.sql<TModel[]>`
+    return hydrateModels(this.model, await this.sql<TModel[]>`
       SELECT *
       FROM ${this.sql(tableName)}
       ${whereFragment}
-    `
+    `)
   }
 
   async findOne(
@@ -37,25 +59,24 @@ export class Repository<TModel extends Model> {
       ${whereFragment}
       LIMIT 1
     `
-    return row ?? null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async insert(
-    value: Omit<TModel, "__tablename__" | "id" | "created_at" | "updated_at"> &
-      Pick<TModel, "id">
+    value: Omit<TModel, "__tablename__">
   ): Promise<TModel | null> {
-    const [tableName, insertRow] = this.splitTable(value)
+    const [tableName, insertedValue] = this.splitTable(value)
     const [created] = await this.sql<TModel[]>`
       INSERT INTO ${this.sql(tableName)}
-      ${this.sql(insertRow)}
+      ${this.sql(insertedValue)}
       RETURNING *
     `
-    return created ?? null
+    return hydrateModel(this.model, created ?? null)
   }
 
   async update(
     where: Partial<Record<keyof TModel, TModel[keyof TModel] | null>>,
-    value: Partial<Omit<TModel, "__tablename__" | "id" | "created_at" | "updated_at">>
+    value: Partial<Omit<TModel, "__tablename__">>
   ): Promise<TModel[]> {
     const [tableName, patch] = this.splitTable(value)
     if (Object.keys(patch).length === 0) {
@@ -63,12 +84,12 @@ export class Repository<TModel extends Model> {
     }
 
     const whereFragment = this.buildWhere(where)
-    return await this.sql<TModel[]>`
+    return hydrateModels(this.model, await this.sql<TModel[]>`
       UPDATE ${this.sql(tableName)}
       SET ${this.sql(patch)}
       ${whereFragment}
       RETURNING *
-    `
+    `)
   }
 
   async delete(
@@ -76,11 +97,11 @@ export class Repository<TModel extends Model> {
   ): Promise<TModel[]> {
     const whereFragment = this.buildWhere(where)
     const [tableName] = this.splitTable(this.model)
-    return await this.sql<TModel[]>`
+    return hydrateModels(this.model, await this.sql<TModel[]>`
       DELETE FROM ${this.sql(tableName)}
       ${whereFragment}
       RETURNING *
-    `
+    `)
   }
 
   async count(

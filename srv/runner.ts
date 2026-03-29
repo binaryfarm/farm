@@ -1,9 +1,13 @@
 import os from "node:os";
+import { dirname, join } from "node:path";
+import { parseJson } from "./parse-json";
 import type { RunnerToHostMessage, DockerCommand, HostToRunnerMessage, RuntimeInventory, RuntimeKind, TelemetrySnapshot } from "./docker";
+import { RUNNER_VERSION } from "./generated-version";
 
 const controlUrl = process.env.CONTROL_URL || "ws://localhost:3000/ws/runners";
 const runnerToken = process.env.RUNNER_TOKEN || "";
-const runnerVersion = "0.2.0";
+const runnerVersion = RUNNER_VERSION;
+const runnerServiceName = process.env.RUNNER_SERVICE_NAME || "binary-farm-runner";
 
 type CommandResult = {
   stdout: string;
@@ -45,6 +49,61 @@ async function run(argv: string[], options: { stdin?: string; env?: Record<strin
   }
 }
 
+function shellEscape(value: string) {
+  return `'${value.replace(/'/gu, `'\"'\"'`)}'`;
+}
+
+async function scheduleRunnerUpdate(command: Extract<DockerCommand, { kind: "runner.update" }>) {
+  const downloadUrl = command.url.trim();
+  if (!downloadUrl) {
+    throw new Error("Runner update URL is required");
+  }
+
+  if (!runnerToken) {
+    throw new Error("RUNNER_TOKEN is required for runner self-update");
+  }
+
+  const currentBinary = process.execPath;
+  const currentPid = process.pid;
+  const scriptPath = join(dirname(currentBinary), `.binary-farm-runner-update-${crypto.randomUUID()}.sh`);
+  const tempBinaryPath = `${currentBinary}.next`;
+  const logPath = join(dirname(currentBinary), "runner-update.log");
+  const restartFallbackLogPath = join(dirname(currentBinary), "runner-restart.log");
+
+  const script = `#!/bin/sh
+set -eu
+while kill -0 ${currentPid} 2>/dev/null; do
+  sleep 1
+done
+curl -fsSL -H "x-binary-farm-runner-token: ${runnerToken}" ${shellEscape(downloadUrl)} -o ${shellEscape(tempBinaryPath)}
+chmod +x ${shellEscape(tempBinaryPath)}
+mv ${shellEscape(tempBinaryPath)} ${shellEscape(currentBinary)}
+rm -f ${shellEscape(scriptPath)}
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl restart ${shellEscape(runnerServiceName)}
+else
+  nohup ${shellEscape(currentBinary)} >> ${shellEscape(restartFallbackLogPath)} 2>&1 < /dev/null &
+fi
+`;
+
+  const launcher = `cat <<'BF_RUNNER_UPDATE' > ${shellEscape(scriptPath)}
+${script}BF_RUNNER_UPDATE
+chmod +x ${shellEscape(scriptPath)}
+nohup /bin/sh ${shellEscape(scriptPath)} >> ${shellEscape(logPath)} 2>&1 < /dev/null &
+`;
+
+  const result = await run(["/bin/sh", "-lc", launcher]);
+  assertOk(result, "Failed to schedule runner update");
+
+  return {
+    scheduled: true,
+    url: downloadUrl,
+    scriptPath,
+    currentBinary,
+    service: runnerServiceName,
+  };
+}
+
 function parseJsonLines(stdout: string) {
   return stdout
     ? stdout
@@ -52,18 +111,6 @@ function parseJsonLines(stdout: string) {
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Record<string, unknown>)
     : [];
-}
-
-function parseJson<T>(stdout: string, fallback: T): T {
-  if (!stdout.trim()) {
-    return fallback;
-  }
-
-  try {
-    return JSON.parse(stdout) as T;
-  } catch {
-    return fallback;
-  }
 }
 
 async function detectRuntime(): Promise<RuntimeKind> {
@@ -165,9 +212,114 @@ function assertOk(result: CommandResult, fallbackMessage: string) {
   }
 }
 
+async function readLogStream(
+  stream: ReadableStream<Uint8Array> | null | undefined,
+  onChunk: (chunk: string) => void
+) {
+  if (!stream) {
+    return;
+  }
+
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value) {
+        continue;
+      }
+      const text = decoder.decode(value, { stream: true });
+      if (text) {
+        onChunk(text);
+      }
+    }
+
+    const trailing = decoder.decode();
+    if (trailing) {
+      onChunk(trailing);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function startContainerLogStream(
+  command: Extract<DockerCommand, { kind: "containers.logs.follow" }>,
+  socket: WebSocket
+) {
+  const runtime = await detectRuntime();
+  if (runtime === "unknown") {
+    throw new Error("No supported container runtime detected");
+  }
+
+  const bin = runtimeBinary(runtime);
+  const argv = [bin, "logs", "-f"];
+  if (command.timestamps) {
+    argv.push("--timestamps");
+  }
+  if (typeof command.tail === "number") {
+    argv.push("--tail", String(command.tail));
+  }
+  if (command.since) {
+    argv.push("--since", command.since);
+  }
+  argv.push(command.id);
+
+  const proc = Bun.spawn(argv, {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    env: process.env,
+  });
+
+  void readLogStream(proc.stdout, (chunk) => {
+    send(socket, {
+      type: "log-chunk",
+      payload: {
+        sessionId: command.sessionId,
+        chunk,
+        stream: "stdout",
+      },
+    });
+  });
+
+  void readLogStream(proc.stderr, (chunk) => {
+    send(socket, {
+      type: "log-chunk",
+      payload: {
+        sessionId: command.sessionId,
+        chunk,
+        stream: "stderr",
+      },
+    });
+  });
+
+  void proc.exited.then((exitCode) => {
+    send(socket, {
+      type: "log-end",
+      payload: {
+        sessionId: command.sessionId,
+        exitCode,
+      },
+    });
+  });
+
+  return {
+    sessionId: command.sessionId,
+    started: true,
+  };
+}
+
 async function executeDockerCommand(command: DockerCommand): Promise<unknown> {
   if (command.kind === "runtime.detect") {
     return { runtime: await detectRuntime() };
+  }
+
+  if (command.kind === "runner.update") {
+    return await scheduleRunnerUpdate(command);
   }
 
   const runtime = await detectRuntime();
@@ -259,6 +411,12 @@ async function executeDockerCommand(command: DockerCommand): Promise<unknown> {
       }
       if (command.spec.name) {
         argv.push("--name", command.spec.name);
+      }
+      if (command.spec.gpus) {
+        argv.push("--gpus", command.spec.gpus);
+      }
+      if (command.spec.ipc) {
+        argv.push("--ipc", command.spec.ipc);
       }
       if (command.spec.restart) {
         argv.push("--restart", command.spec.restart);
@@ -486,7 +644,10 @@ function connect() {
     }
 
     try {
-      const output = await executeDockerCommand(message.payload.command);
+      const output =
+        message.payload.command.kind === "containers.logs.follow"
+          ? await startContainerLogStream(message.payload.command, socket)
+          : await executeDockerCommand(message.payload.command);
       send(socket, {
         type: "command-result",
         payload: {
@@ -495,6 +656,12 @@ function connect() {
           output,
         },
       });
+      if (message.payload.command.kind === "runner.update") {
+        socket.close(1000, "runner updating");
+        setTimeout(() => {
+          process.exit(0);
+        }, 100);
+      }
     } catch (error) {
       send(socket, {
         type: "command-result",

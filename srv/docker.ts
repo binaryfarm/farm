@@ -51,6 +51,8 @@ export type ContainerRunSpec = {
   name?: string;
   image: string;
   command?: string[];
+  gpus?: string;
+  ipc?: string;
   env?: Record<string, string>;
   secretEnv?: SecretEnvBinding[];
   resolvedEnv?: Record<string, string>;
@@ -73,10 +75,12 @@ export type ComposeDeploySpec = {
 
 export type DockerCommand =
   | { kind: "runtime.detect" }
+  | { kind: "runner.update"; url: string }
   | { kind: "inventory.snapshot" }
   | { kind: "containers.list"; all?: boolean }
   | { kind: "containers.inspect"; ids: string[] }
   | { kind: "containers.logs"; id: string; tail?: number; since?: string; timestamps?: boolean }
+  | { kind: "containers.logs.follow"; id: string; sessionId: string; tail?: number; since?: string; timestamps?: boolean }
   | { kind: "containers.start"; id: string }
   | { kind: "containers.stop"; id: string; timeoutSeconds?: number }
   | { kind: "containers.kill"; id: string }
@@ -114,7 +118,9 @@ export type RunnerToHostMessage =
   | { type: "heartbeat"; payload: { timestamp: number } }
   | { type: "telemetry"; payload: { telemetry: TelemetrySnapshot } }
   | { type: "inventory"; payload: { inventory: RuntimeInventory } }
-  | { type: "command-result"; payload: { requestId: string; ok: boolean; output?: unknown; error?: string } };
+  | { type: "command-result"; payload: { requestId: string; ok: boolean; output?: unknown; error?: string } }
+  | { type: "log-chunk"; payload: { sessionId: string; chunk: string; stream: "stdout" | "stderr" } }
+  | { type: "log-end"; payload: { sessionId: string; exitCode: number } };
 
 export type HostToRunnerMessage = {
   type: "command";
@@ -128,6 +134,9 @@ export const docker = {
   runtime: {
     detect: (): DockerCommand => ({ kind: "runtime.detect" }),
   },
+  runner: {
+    update: (url: string): DockerCommand => ({ kind: "runner.update", url }),
+  },
   inventory: {
     snapshot: (): DockerCommand => ({ kind: "inventory.snapshot" }),
   },
@@ -137,6 +146,16 @@ export const docker = {
     logs: (id: string, options: Omit<Extract<DockerCommand, { kind: "containers.logs" }>, "kind" | "id"> = {}): DockerCommand => ({
       kind: "containers.logs",
       id,
+      ...options,
+    }),
+    followLogs: (
+      id: string,
+      sessionId: string,
+      options: Omit<Extract<DockerCommand, { kind: "containers.logs.follow" }>, "kind" | "id" | "sessionId"> = {}
+    ): DockerCommand => ({
+      kind: "containers.logs.follow",
+      id,
+      sessionId,
       ...options,
     }),
     start: (id: string): DockerCommand => ({ kind: "containers.start", id }),

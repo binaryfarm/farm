@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { teamRepository, siloRepository } from "./db/orgs"
-import { operatorRepository, sessionRepository } from "./db/users"
+import { normalizeOperatorRole, operatorRepository, sessionRepository } from "./db/users"
 import { generateToken, hashSecret, verifySecret } from "./crypto"
 
 export { generateToken, hashSecret, verifySecret }
@@ -38,7 +38,7 @@ export async function verifyOperatorCredentials(username: string, password: stri
     id: user.id,
     username: user.username,
     email: user.email,
-    role: user.role,
+    role: normalizeOperatorRole(user.role),
     mustChangePassword: user.mustChangePassword,
   }
 }
@@ -72,7 +72,7 @@ export async function issueSessionToken(userId: string) {
       id: user.id,
       username: user.username,
       email: user.email,
-      role: user.role,
+      role: normalizeOperatorRole(user.role),
       mustChangePassword: user.mustChangePassword,
       orgId: user.orgId ?? null,
       teams,
@@ -123,7 +123,7 @@ export async function verifySessionToken(token: string | null | undefined) {
       id: user.id,
       username: user.username,
       email: user.email,
-      role: user.role,
+      role: normalizeOperatorRole(user.role),
       mustChangePassword: user.mustChangePassword,
       orgId: user.orgId ?? null,
       teams,

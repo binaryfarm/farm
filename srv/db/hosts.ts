@@ -1,34 +1,12 @@
 import type { SQL } from "bun"
 
+import { parseJson } from "../parse-json"
 import type { RuntimeInventory, TelemetrySnapshot } from "../docker"
 import { decryptValue, encryptValue } from "../crypto"
 import { logActivity } from "./activity"
-import { Model, persistedPayload, Repository } from "./common"
+import { hydrateModel, hydrateModels, Model, persistedPayload, Repository } from "./common"
 
-export type HostRow = {
-  id: string
-  name: string
-  ip: string
-  ssh_key_encrypted: string | null
-  created_at: number
-  updated_at: number
-}
-
-export type RunnerRow = {
-  id: string
-  host_id: string
-  hostname: string
-  platform: string
-  version: string
-  token_hash: string
-  enrolled_at: number
-  connected_at: number | null
-  last_seen_at: number | null
-  telemetry_json: string | null
-  inventory_json: string | null
-}
-
-type HostWithRunnerRow = HostRow & {
+type HostWithRunnerRecord = Host & {
   runner_id: string | null
   runner_hostname: string | null
   runner_platform: string | null
@@ -37,20 +15,43 @@ type HostWithRunnerRow = HostRow & {
   runner_last_seen_at: number | null
 }
 
-export class HostModel extends Model {
+export class Host extends Model {
+  id: string
   name: string
   ip: string
   ssh_key_encrypted: string | null
+  created_at: number
+  updated_at: number
 
   constructor() {
-    super("", "hosts")
+    super("hosts")
+    this.id = ""
     this.name = ""
     this.ip = ""
     this.ssh_key_encrypted = null
+    this.created_at = 0
+    this.updated_at = 0
+  }
+
+  readSshKey() {
+    return this.ssh_key_encrypted ? decryptValue(this.ssh_key_encrypted) : null
+  }
+
+  get sshKey() {
+    return this.readSshKey()
+  }
+
+  get createdAt() {
+    return this.created_at
+  }
+
+  get updatedAt() {
+    return this.updated_at
   }
 }
 
-export class RunnerModel extends Model {
+export class Runner extends Model {
+  id: string
   host_id: string
   hostname: string
   platform: string
@@ -63,7 +64,8 @@ export class RunnerModel extends Model {
   inventory_json: string | null
 
   constructor() {
-    super("", "runners")
+    super("runners")
+    this.id = ""
     this.host_id = ""
     this.hostname = ""
     this.platform = ""
@@ -75,43 +77,53 @@ export class RunnerModel extends Model {
     this.telemetry_json = null
     this.inventory_json = null
   }
-}
 
-function parseJson<T>(value: string | null): T | null
-function parseJson<T>(value: string | null, fallback: T): T
-function parseJson<T>(value: string | null, fallback?: T): T | null {
-  if (!value) return fallback ?? null
-  try { return JSON.parse(value) as T } catch { return fallback ?? null }
-}
+  readHostId() {
+    return this.host_id
+  }
 
-function mapHost(row: HostRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    ip: row.ip,
-    sshKey: row.ssh_key_encrypted ? decryptValue(row.ssh_key_encrypted) : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+  readTokenHash() {
+    return this.token_hash
+  }
+
+  readTelemetry() {
+    return parseJson<TelemetrySnapshot>(this.telemetry_json)
+  }
+
+  readInventory() {
+    return parseJson<RuntimeInventory>(this.inventory_json)
+  }
+
+  get hostId() {
+    return this.readHostId()
+  }
+
+  get tokenHash() {
+    return this.readTokenHash()
+  }
+
+  get enrolledAt() {
+    return this.enrolled_at
+  }
+
+  get connectedAt() {
+    return this.connected_at
+  }
+
+  get lastSeenAt() {
+    return this.last_seen_at
+  }
+
+  get telemetry() {
+    return this.readTelemetry()
+  }
+
+  get inventory() {
+    return this.readInventory()
   }
 }
 
-function mapRunner(row: RunnerRow) {
-  return {
-    id: row.id,
-    hostId: row.host_id,
-    hostname: row.hostname,
-    platform: row.platform,
-    version: row.version,
-    tokenHash: row.token_hash,
-    enrolledAt: row.enrolled_at,
-    connectedAt: row.connected_at,
-    lastSeenAt: row.last_seen_at,
-    telemetry: parseJson<TelemetrySnapshot>(row.telemetry_json),
-    inventory: parseJson<RuntimeInventory>(row.inventory_json),
-  }
-}
-
-function toHostRow(input: {
+function toPersistedHost(input: {
   id: string
   name: string
   ip: string
@@ -129,7 +141,7 @@ function toHostRow(input: {
   })
 }
 
-function toRunnerRow(input: {
+function toPersistedRunner(input: {
   id: string
   hostId: string
   hostname: string
@@ -157,9 +169,9 @@ function toRunnerRow(input: {
   })
 }
 
-export class HostRepository extends Repository<HostModel> {
+export class HostRepository extends Repository<Host> {
   constructor(sql: SQL) {
-    super(sql, new HostModel())
+    super(sql, new Host())
   }
 
   private async recordActivity(eventType: string, detail: unknown, hostId: string | null) {
@@ -167,36 +179,36 @@ export class HostRepository extends Repository<HostModel> {
   }
 
   async list() {
-    const rows = await this.sql<HostRow[]>`
+    const rows = await this.sql<Host[]>`
       SELECT id, name, ip, ssh_key_encrypted, created_at, updated_at
       FROM hosts
       ORDER BY name, id
     `
-    return rows.map(mapHost)
+    return hydrateModels(this.model, rows)
   }
 
   async get(id: string) {
-    const [row] = await this.sql<HostRow[]>`
+    const [row] = await this.sql<Host[]>`
       SELECT id, name, ip, ssh_key_encrypted, created_at, updated_at
       FROM hosts
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ? mapHost(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async findByIp(ip: string) {
-    const [row] = await this.sql<HostRow[]>`
+    const [row] = await this.sql<Host[]>`
       SELECT id, name, ip, ssh_key_encrypted, created_at, updated_at
       FROM hosts
       WHERE ip = ${ip.trim()}
       LIMIT 1
     `
-    return row ? mapHost(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async listWithRunners() {
-    const rows = await this.sql<HostWithRunnerRow[]>`
+    const rows = await this.sql<HostWithRunnerRecord[]>`
       SELECT
         h.id,
         h.name,
@@ -215,7 +227,7 @@ export class HostRepository extends Repository<HostModel> {
       ORDER BY h.name, h.id
     `
     return rows.map((row) => ({
-      ...mapHost(row),
+      ...hydrateModel(this.model, row),
       runner: row.runner_id
         ? {
           id: row.runner_id,
@@ -234,7 +246,7 @@ export class HostRepository extends Repository<HostModel> {
     const id = input.id?.trim() || crypto.randomUUID()
     const name = input.name.trim()
     const ip = input.ip.trim()
-    const row = toHostRow({
+    const row = toPersistedHost({
       id,
       name,
       ip,
@@ -267,7 +279,7 @@ export class HostRepository extends Repository<HostModel> {
     const sshKey = input.sshKey === undefined ? existing.sshKey : input.sshKey
     const name = input.name.trim()
     const ip = input.ip.trim()
-    const row = toHostRow({
+    const row = toPersistedHost({
       id,
       name,
       ip,
@@ -300,9 +312,9 @@ export class HostRepository extends Repository<HostModel> {
   }
 }
 
-export class RunnerRepository extends Repository<RunnerModel> {
+export class RunnerRepository extends Repository<Runner> {
   constructor(sql: SQL) {
-    super(sql, new RunnerModel())
+    super(sql, new Runner())
   }
 
   private async recordActivity(
@@ -315,42 +327,42 @@ export class RunnerRepository extends Repository<RunnerModel> {
   }
 
   async list() {
-    const rows = await this.sql<RunnerRow[]>`
+    const rows = await this.sql<Runner[]>`
       SELECT id, host_id, hostname, platform, version, token_hash, enrolled_at, connected_at, last_seen_at, telemetry_json, inventory_json
       FROM runners
       ORDER BY host_id, id
     `
-    return rows.map(mapRunner)
+    return hydrateModels(this.model, rows)
   }
 
   async get(id: string) {
-    const [row] = await this.sql<RunnerRow[]>`
+    const [row] = await this.sql<Runner[]>`
       SELECT id, host_id, hostname, platform, version, token_hash, enrolled_at, connected_at, last_seen_at, telemetry_json, inventory_json
       FROM runners
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ? mapRunner(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async findByHost(hostId: string) {
-    const [row] = await this.sql<RunnerRow[]>`
+    const [row] = await this.sql<Runner[]>`
       SELECT id, host_id, hostname, platform, version, token_hash, enrolled_at, connected_at, last_seen_at, telemetry_json, inventory_json
       FROM runners
       WHERE host_id = ${hostId}
       LIMIT 1
     `
-    return row ? mapRunner(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async findByToken(tokenHash: string) {
-    const [row] = await this.sql<RunnerRow[]>`
+    const [row] = await this.sql<Runner[]>`
       SELECT id, host_id, hostname, platform, version, token_hash, enrolled_at, connected_at, last_seen_at, telemetry_json, inventory_json
       FROM runners
       WHERE token_hash = ${tokenHash}
       LIMIT 1
     `
-    return row ? mapRunner(row) : null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async enrollForHost(input: {
@@ -360,7 +372,7 @@ export class RunnerRepository extends Repository<RunnerModel> {
     tokenHash: string
   }) {
     const now = Date.now()
-    const row = toRunnerRow({
+    const row = toPersistedRunner({
       id: input.id,
       hostId: input.hostId,
       hostname: input.hostname,
@@ -398,7 +410,7 @@ export class RunnerRepository extends Repository<RunnerModel> {
     version: string
   }) {
     const now = Date.now()
-    const row = toRunnerRow({
+    const row = toPersistedRunner({
       id: input.id,
       hostId: input.hostId,
       hostname: input.hostname,

@@ -3,7 +3,6 @@ import {
   RiPlayLine,
   RiPauseLine,
   RiRestartLine,
-  RiEjectLine,
 } from "@remixicon/react"
 import { useState } from "react"
 
@@ -105,7 +104,7 @@ function StatePill({ app }: { app: AppRow }) {
   }
   if (app.deploymentState === "deployed") {
     return (
-      <Badge className="rounded-none bg-emerald-600 px-1.5 py-0 text-xs text-white hover:bg-emerald-600">
+      <Badge className="rounded-xs bg-emerald-600 px-1.5 py-0 text-xs text-white hover:bg-emerald-600">
         deployed
       </Badge>
     )
@@ -150,7 +149,6 @@ export function AppDataRow({
     (app.desiredStatus === "stopped" || app.deploymentState === "pending")
   const canPause = app.managed && app.desiredStatus === "running"
   const hasRuntime = app.runtimeContainerIds.length > 0
-
   return (
     <tr
       className="group cursor-pointer border-b border-border transition-colors hover:bg-muted/30"
@@ -200,10 +198,10 @@ export function AppDataRow({
           ) : null}
           {app.ports
             ? dedupePortMappings(app.ports).map((p) => (
-                <Badge key={p} variant="outline" className="rounded-none px-1.5 py-0 font-mono text-xs text-muted-foreground">
-                  {p}
-                </Badge>
-              ))
+              <Badge key={p} variant="outline" className="rounded-none px-1.5 py-0 font-mono text-xs text-muted-foreground">
+                {p}
+              </Badge>
+            ))
             : null}
         </div>
       </td>
@@ -241,17 +239,6 @@ export function AppDataRow({
           >
             <RiRestartLine className="size-3.5" />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 rounded-none text-muted-foreground hover:text-destructive disabled:opacity-30"
-            disabled={!hasRuntime && app.managed}
-            title="Kill / eject container"
-            onClick={() => callbacks.onKill(app.id)}
-          >
-            <RiEjectLine className="size-3.5" />
-          </Button>
-
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -437,13 +424,13 @@ export function AppDataTable({
               />
               {!isCollapsed
                 ? nsApps.map((app) => (
-                    <AppDataRow
-                      key={app.id}
-                      app={app}
-                      callbacks={callbacks}
-                      namespaceColor={color}
-                    />
-                  ))
+                  <AppDataRow
+                    key={app.id}
+                    app={app}
+                    callbacks={callbacks}
+                    namespaceColor={color}
+                  />
+                ))
                 : null}
             </>
           )

@@ -1,6 +1,6 @@
 import type { SQL } from "bun"
 
-import { Model, persistedPayload, Repository } from "./common"
+import { hydrateModel, Model, persistedPayload, Repository } from "./common"
 
 export type OperatorRole = "admin" | "operator"
 
@@ -21,7 +21,7 @@ export type Operator = {
 export type OperatorListItem = Omit<Operator, "updatedAt" | "oidcSubject">
 export type OperatorAuthRecord = Operator & { passwordHash: string }
 
-export type OperatorRow = {
+export class OperatorAccount extends Model {
   id: string
   username: string
   email: string | null
@@ -34,42 +34,10 @@ export type OperatorRow = {
   created_at: number
   updated_at: number
   last_login_at: number | null
-}
-
-export type OperatorListRow = {
-  id: string
-  username: string
-  email: string | null
-  org_id: string | null
-  role: string
-  local_auth_enabled: number
-  must_change_password: number
-  created_at: number
-  last_login_at: number | null
-}
-
-export type SessionRow = {
-  id: string
-  user_id: string
-  token_hash: string
-  created_at: number
-  expires_at: number
-  last_seen_at: number
-}
-
-export class OperatorModel extends Model {
-  username: string
-  email: string | null
-  org_id: string | null
-  password_hash: string
-  role: string
-  local_auth_enabled: number
-  must_change_password: number
-  oidc_subject: string | null
-  last_login_at: number | null
 
   constructor() {
-    super("", "operator_users")
+    super("operator_users")
+    this.id = ""
     this.username = ""
     this.email = null
     this.org_id = null
@@ -78,22 +46,84 @@ export class OperatorModel extends Model {
     this.local_auth_enabled = 1
     this.must_change_password = 0
     this.oidc_subject = null
+    this.created_at = 0
+    this.updated_at = 0
     this.last_login_at = null
+  }
+
+  get orgId() {
+    return this.org_id
+  }
+
+  get operatorRole(): OperatorRole {
+    return normalizeOperatorRole(this.role)
+  }
+
+  get passwordHash() {
+    return this.password_hash
+  }
+
+  get localAuthEnabled() {
+    return Boolean(this.local_auth_enabled)
+  }
+
+  get mustChangePassword() {
+    return Boolean(this.must_change_password)
+  }
+
+  get oidcSubject() {
+    return this.oidc_subject
+  }
+
+  get createdAt() {
+    return this.created_at
+  }
+
+  get updatedAt() {
+    return this.updated_at
+  }
+
+  get lastLoginAt() {
+    return this.last_login_at
   }
 }
 
-export class SessionModel extends Model {
+export class Session extends Model {
+  id: string
   user_id: string
   token_hash: string
+  created_at: number
   expires_at: number
   last_seen_at: number
 
   constructor() {
-    super("", "operator_sessions")
+    super("operator_sessions")
+    this.id = ""
     this.user_id = ""
     this.token_hash = ""
+    this.created_at = 0
     this.expires_at = 0
     this.last_seen_at = 0
+  }
+
+  get userId() {
+    return this.user_id
+  }
+
+  get tokenHash() {
+    return this.token_hash
+  }
+
+  get createdAt() {
+    return this.created_at
+  }
+
+  get expiresAt() {
+    return this.expires_at
+  }
+
+  get lastSeenAt() {
+    return this.last_seen_at
   }
 }
 
@@ -108,44 +138,7 @@ export function normalizeOperatorRole(
   return role === "admin" ? "admin" : "operator"
 }
 
-function mapOperator(row: OperatorRow): Operator {
-  return {
-    id: row.id,
-    username: row.username,
-    email: row.email,
-    orgId: row.org_id,
-    role: normalizeOperatorRole(row.role),
-    localAuthEnabled: Boolean(row.local_auth_enabled),
-    mustChangePassword: Boolean(row.must_change_password),
-    oidcSubject: row.oidc_subject,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    lastLoginAt: row.last_login_at,
-  }
-}
-
-function mapOperatorAuth(row: OperatorRow): OperatorAuthRecord {
-  return {
-    ...mapOperator(row),
-    passwordHash: row.password_hash,
-  }
-}
-
-function mapOperatorListItem(row: OperatorListRow): OperatorListItem {
-  return {
-    id: row.id,
-    username: row.username,
-    email: row.email,
-    orgId: row.org_id,
-    role: normalizeOperatorRole(row.role),
-    localAuthEnabled: Boolean(row.local_auth_enabled),
-    mustChangePassword: Boolean(row.must_change_password),
-    createdAt: row.created_at,
-    lastLoginAt: row.last_login_at,
-  }
-}
-
-function toOperatorRow(input: {
+function toPersistedOperator(input: {
   id: string
   username: string
   email: string | null
@@ -175,7 +168,7 @@ function toOperatorRow(input: {
   })
 }
 
-function toSessionRow(input: {
+function toPersistedSession(input: {
   id: string
   userId: string
   tokenHash: string
@@ -193,51 +186,51 @@ function toSessionRow(input: {
   })
 }
 
-export class OperatorRepository extends Repository<OperatorModel> {
+export class OperatorRepository extends Repository<OperatorAccount> {
   constructor(sql: SQL) {
-    super(sql, new OperatorModel())
+    super(sql, new OperatorAccount())
   }
 
   async get(id: string) {
-    const [row] = await this.sql<OperatorRow[]>`
+    const [row] = await this.sql<OperatorAccount[]>`
       SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
       FROM operator_users
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ? mapOperator(row) : null
+    return row ? hydrateModel(this.model, row) : null
   }
 
   async getAuth(id: string) {
-    const [row] = await this.sql<OperatorRow[]>`
+    const [row] = await this.sql<OperatorAccount[]>`
       SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
       FROM operator_users
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ? mapOperatorAuth(row) : null
+    return row ? hydrateModel(this.model, row) : null
   }
 
   async findByUsername(username: string) {
     const normalized = username.trim()
-    const [row] = await this.sql<OperatorRow[]>`
+    const [row] = await this.sql<OperatorAccount[]>`
       SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
       FROM operator_users
       WHERE username = ${normalized}
       LIMIT 1
     `
-    return row ? mapOperator(row) : null
+    return row ? hydrateModel(this.model, row) : null
   }
 
   async findAuthByUsername(username: string) {
     const normalized = username.trim()
-    const [row] = await this.sql<OperatorRow[]>`
+    const [row] = await this.sql<OperatorAccount[]>`
       SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
       FROM operator_users
       WHERE username = ${normalized}
       LIMIT 1
     `
-    return row ? mapOperatorAuth(row) : null
+    return row ? hydrateModel(this.model, row) : null
   }
 
   async findByEmail(email: string) {
@@ -246,13 +239,13 @@ export class OperatorRepository extends Repository<OperatorModel> {
       return null
     }
 
-    const [row] = await this.sql<OperatorRow[]>`
+    const [row] = await this.sql<OperatorAccount[]>`
       SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
       FROM operator_users
       WHERE email = ${normalized}
       LIMIT 1
     `
-    return row ? mapOperator(row) : null
+    return row ? hydrateModel(this.model, row) : null
   }
 
   async findByOidcSubject(oidcSubject: string) {
@@ -261,31 +254,31 @@ export class OperatorRepository extends Repository<OperatorModel> {
       return null
     }
 
-    const [row] = await this.sql<OperatorRow[]>`
+    const [row] = await this.sql<OperatorAccount[]>`
       SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
       FROM operator_users
       WHERE oidc_subject = ${subject}
       LIMIT 1
     `
-    return row ? mapOperator(row) : null
+    return row ? hydrateModel(this.model, row) : null
   }
 
   async list() {
-    const rows = await this.sql<OperatorListRow[]>`
-      SELECT id, username, email, org_id, role, local_auth_enabled, must_change_password, created_at, last_login_at
-      FROM operator_users
-      ORDER BY username
-    `
-    return rows.map(mapOperatorListItem)
-  }
-
-  async listWithAuth() {
-    const rows = await this.sql<OperatorRow[]>`
+    const rows = await this.sql<OperatorAccount[]>`
       SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
       FROM operator_users
       ORDER BY username
     `
-    return rows.map(mapOperatorAuth)
+    return rows.map((row) => hydrateModel(this.model, row)).filter((row): row is OperatorAccount => Boolean(row))
+  }
+
+  async listWithAuth() {
+    const rows = await this.sql<OperatorAccount[]>`
+      SELECT id, username, email, org_id, password_hash, role, local_auth_enabled, must_change_password, oidc_subject, created_at, updated_at, last_login_at
+      FROM operator_users
+      ORDER BY username
+    `
+    return rows.map((row) => hydrateModel(this.model, row)).filter((row): row is OperatorAccount => Boolean(row))
   }
 
   async create(input: {
@@ -300,7 +293,7 @@ export class OperatorRepository extends Repository<OperatorModel> {
     oidcSubject?: string | null
     now: number
   }) {
-    const row = toOperatorRow({
+    const row = toPersistedOperator({
       id: input.id,
       username: input.username.trim(),
       email: normalizeOperatorEmail(input.email),
@@ -326,7 +319,7 @@ export class OperatorRepository extends Repository<OperatorModel> {
     mustChangePassword: boolean,
     now: number
   ) {
-    const row = toOperatorRow({
+    const row = toPersistedOperator({
       id,
       username: "",
       email: null,
@@ -363,7 +356,7 @@ export class OperatorRepository extends Repository<OperatorModel> {
   }
 
   async updateOidcSubject(id: string, oidcSubject: string | null, now: number) {
-    const row = toOperatorRow({
+    const row = toPersistedOperator({
       id,
       username: "",
       email: null,
@@ -387,29 +380,29 @@ export class OperatorRepository extends Repository<OperatorModel> {
   }
 }
 
-export class SessionRepository extends Repository<SessionModel> {
+export class SessionRepository extends Repository<Session> {
   constructor(sql: SQL) {
-    super(sql, new SessionModel())
+    super(sql, new Session())
   }
 
   async get(id: string) {
-    const [row] = await this.sql<SessionRow[]>`
+    const [row] = await this.sql<Session[]>`
       SELECT id, user_id, token_hash, created_at, expires_at, last_seen_at
       FROM operator_sessions
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ?? null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async findByToken(tokenHash: string) {
-    const [row] = await this.sql<SessionRow[]>`
+    const [row] = await this.sql<Session[]>`
       SELECT id, user_id, token_hash, created_at, expires_at, last_seen_at
       FROM operator_sessions
       WHERE token_hash = ${tokenHash}
       LIMIT 1
     `
-    return row ?? null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async create(input: {
@@ -419,7 +412,7 @@ export class SessionRepository extends Repository<SessionModel> {
     now: number
     expiresAt: number
   }) {
-    const row = toSessionRow({
+    const row = toPersistedSession({
       id: input.id,
       userId: input.userId,
       tokenHash: input.tokenHash,

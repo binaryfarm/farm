@@ -13,11 +13,15 @@ import { handleDashboardMessage, handleDashboardOpen, handleDashboardUpgrade } f
 import {
   handleRunnerClose,
   handleRunnerMessage,
+  runnerCommandsTopic,
   handleRunnerUpgrade,
 } from "./ws/runner"
+import { handleLogsClose, handleLogsOpen, handleLogsUpgrade } from "./ws/logs"
 import { registerAppsRoutes } from "./routes/apps"
+import { registerAgentsRoutes } from "./routes/agents"
 import { registerAuthRoutes } from "./routes/auth"
 import { registerCatalogRoutes } from "./routes/catalog"
+import { registerDashboardRoutes } from "./routes/dashboard"
 import { registerHostsRoutes } from "./routes/hosts"
 import { registerImagesRoutes } from "./routes/images"
 import { registerModelsRoutes } from "./routes/models"
@@ -37,6 +41,7 @@ import type {
 import { registerVolumesRoutes } from "./routes/volumes"
 import { registerSystemRoutes } from "./routes/system"
 import { handleRegistryRequest, registerRegistryRoutes } from "./registry/registry"
+import { FARM_VERSION } from "./generated-version"
 
 import appShell from "../index.html"
 
@@ -124,6 +129,21 @@ const hostRuntime = new Map<string, HostRuntimeState>(
 const pendingCommands: PendingCommandsMap = new Map()
 let localRuntimeRefreshInFlight: Promise<void> | null = null
 
+function commandTimeoutMs(command: DockerCommand) {
+  switch (command.kind) {
+    case "containers.deploy":
+    case "images.pull":
+    case "stacks.deploy":
+      return 10 * 60 * 1000
+    case "inventory.snapshot":
+    case "containers.list":
+    case "containers.inspect":
+      return 30 * 1000
+    default:
+      return 15 * 1000
+  }
+}
+
 async function refreshLocalRuntimeState() {
   if (localRuntimeRefreshInFlight) {
     return localRuntimeRefreshInFlight
@@ -194,13 +214,19 @@ async function dispatchCommand(hostId: string, command: DockerCommand) {
     type: "command",
     payload: { requestId, command },
   }
-  runtime.socket.send(JSON.stringify(message))
+  const delivered = server.publish(
+    runnerCommandsTopic(runtime.runnerId),
+    JSON.stringify(message)
+  )
+  if (delivered < 1) {
+    throw new Error("Host runner is offline")
+  }
 
   return await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       pendingCommands.delete(requestId)
       reject(new Error("Command timed out"))
-    }, 15_000)
+    }, commandTimeoutMs(command))
 
     pendingCommands.set(requestId, {
       hostId,
@@ -283,7 +309,9 @@ const ctx: AppContext = {
 
 registerAuthRoutes(routes, ctx)
 registerCatalogRoutes(routes, ctx)
+registerDashboardRoutes(routes, ctx)
 registerHostsRoutes(routes, ctx)
+registerAgentsRoutes(routes, ctx)
 registerAppsRoutes(routes, ctx)
 registerStacksRoutes(routes, ctx)
 registerSecretsRoutes(routes, ctx)
@@ -319,6 +347,10 @@ server = Bun.serve<SocketData>({
       return handleDashboardUpgrade(request, server)
     }
 
+    if (url.pathname === "/ws/logs") {
+      return handleLogsUpgrade(request, server)
+    }
+
     if (url.pathname.startsWith("/api/")) {
       return Response.json({ ok: false, error: "Not found" }, { status: 404 })
     }
@@ -329,6 +361,11 @@ server = Bun.serve<SocketData>({
     open(socket) {
       if (socket.data.kind === "dashboard") {
         void handleDashboardOpen(socket, hostRuntime, localHostId)
+        return
+      }
+
+      if (socket.data.kind === "logs") {
+        handleLogsOpen(socket)
       }
     },
     message(socket, raw) {
@@ -337,13 +374,22 @@ server = Bun.serve<SocketData>({
         return
       }
 
+      if (socket.data.kind === "logs") {
+        return
+      }
+
       void handleRunnerMessage(socket, raw, hostRuntime, pendingCommands, server)
     },
     close(socket) {
+      if (socket.data.kind === "logs") {
+        handleLogsClose(socket)
+        return
+      }
+
       if (socket.data.kind === "runner") {
         void handleRunnerClose(socket, hostRuntime, server)
       }
     },
   },
 })
-console.log(`Binary Farm Bun host listening on http://localhost:${server.port}`)
+console.log(`Binary Farm ${FARM_VERSION} listening on http://localhost:${server.port}`)

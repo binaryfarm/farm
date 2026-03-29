@@ -1,0 +1,6 @@
+farm:
+  semver: 0.1.0
+runner:
+  semver: 0.1.0
+installer:
+  semver: 0.1.0

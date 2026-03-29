@@ -12,6 +12,60 @@ import type {
   SocketData,
 } from "../routes/types"
 
+type RunnerEventPayload = {
+  type: string
+  hostId: string
+  runnerId: string
+  [key: string]: unknown
+}
+
+export function runnerTopic(runnerId: string, channel: string) {
+  return `bf:runner:${runnerId}:${channel}`
+}
+
+export function runnerCommandsTopic(runnerId: string) {
+  return runnerTopic(runnerId, "commands")
+}
+
+export function runnerEventsTopic(runnerId: string) {
+  return runnerTopic(runnerId, "events")
+}
+
+export function runnerTelemetryTopic(runnerId: string) {
+  return runnerTopic(runnerId, "telemetry")
+}
+
+export function runnerInventoryTopic(runnerId: string) {
+  return runnerTopic(runnerId, "inventory")
+}
+
+export function runnerLogsTopic(runnerId: string, sessionId: string) {
+  return runnerTopic(runnerId, `logs:${sessionId}`)
+}
+
+function publishRunnerEvent(
+  server: Bun.Server<SocketData>,
+  runnerId: string,
+  channel: "events" | "telemetry" | "inventory",
+  payload: RunnerEventPayload | Record<string, unknown>
+) {
+  const topic =
+    channel === "telemetry"
+      ? runnerTelemetryTopic(runnerId)
+      : channel === "inventory"
+        ? runnerInventoryTopic(runnerId)
+        : runnerEventsTopic(runnerId)
+
+  server.publish(
+    topic,
+    JSON.stringify({
+      topic,
+      payload,
+      publishedAt: Date.now(),
+    })
+  )
+}
+
 function publishDashboard(
   server: Bun.Server<SocketData>,
   hostRuntime: HostRuntimeMap,
@@ -144,6 +198,7 @@ async function handleRunnerMessageAsync(
     socket.data.hostId = verification.hostId
     socket.data.runnerId = verification.runnerId
     socket.data.authenticated = true
+    socket.subscribe(runnerCommandsTopic(verification.runnerId))
     syncRuntimeState(
       {
         runnerId: verification.runnerId,
@@ -159,6 +214,14 @@ async function handleRunnerMessageAsync(
       type: "runner-connected",
       hostId: verification.hostId,
       runnerId: verification.runnerId,
+    })
+    publishRunnerEvent(server, verification.runnerId, "events", {
+      type: "runner.connected",
+      hostId: verification.hostId,
+      runnerId: verification.runnerId,
+      hostname: parsed.payload.hostname,
+      platform: parsed.payload.platform,
+      version: parsed.payload.version,
     })
     return
   }
@@ -191,6 +254,12 @@ async function handleRunnerMessageAsync(
       type: "runner-heartbeat",
       hostId: socket.data.hostId,
     })
+    publishRunnerEvent(server, socket.data.runnerId, "events", {
+      type: "runner.heartbeat",
+      hostId: socket.data.hostId,
+      runnerId: socket.data.runnerId,
+      timestamp: parsed.payload.timestamp,
+    })
     return
   }
 
@@ -205,6 +274,12 @@ async function handleRunnerMessageAsync(
       type: "runner-telemetry",
       hostId: socket.data.hostId,
     })
+    publishRunnerEvent(server, socket.data.runnerId, "telemetry", {
+      type: "runner.telemetry",
+      hostId: socket.data.hostId,
+      runnerId: socket.data.runnerId,
+      telemetry: parsed.payload.telemetry,
+    })
     return
   }
 
@@ -218,6 +293,12 @@ async function handleRunnerMessageAsync(
     publishDashboard(server, hostRuntime, {
       type: "runner-inventory",
       hostId: socket.data.hostId,
+    })
+    publishRunnerEvent(server, socket.data.runnerId, "inventory", {
+      type: "runner.inventory",
+      hostId: socket.data.hostId,
+      runnerId: socket.data.runnerId,
+      inventory: parsed.payload.inventory,
     })
     return
   }
@@ -234,6 +315,15 @@ async function handleRunnerMessageAsync(
       hostId: socket.data.hostId,
       runnerId: socket.data.runnerId,
     })
+    publishRunnerEvent(server, socket.data.runnerId, "events", {
+      type: "runner.command_result",
+      hostId: socket.data.hostId,
+      runnerId: socket.data.runnerId,
+      requestId: parsed.payload.requestId,
+      ok: parsed.payload.ok,
+      output: parsed.payload.output ?? null,
+      error: parsed.payload.error ?? null,
+    })
     const pending = pendingCommands.get(parsed.payload.requestId)
     if (!pending) {
       return
@@ -245,6 +335,46 @@ async function handleRunnerMessageAsync(
     } else {
       pending.reject(new Error(parsed.payload.error || "Command failed"))
     }
+    return
+  }
+
+  if (parsed.type === "log-chunk") {
+    publishRunnerEvent(server, socket.data.runnerId, "events", {
+      type: "runner.log_chunk",
+      hostId: socket.data.hostId,
+      runnerId: socket.data.runnerId,
+      sessionId: parsed.payload.sessionId,
+      stream: parsed.payload.stream,
+      bytes: parsed.payload.chunk.length,
+    })
+    server.publish(
+      runnerLogsTopic(socket.data.runnerId, parsed.payload.sessionId),
+      JSON.stringify({
+        type: "log-chunk",
+        payload: parsed.payload,
+        publishedAt: Date.now(),
+      })
+    )
+    return
+  }
+
+  if (parsed.type === "log-end") {
+    publishRunnerEvent(server, socket.data.runnerId, "events", {
+      type: "runner.log_end",
+      hostId: socket.data.hostId,
+      runnerId: socket.data.runnerId,
+      sessionId: parsed.payload.sessionId,
+      exitCode: parsed.payload.exitCode,
+    })
+    server.publish(
+      runnerLogsTopic(socket.data.runnerId, parsed.payload.sessionId),
+      JSON.stringify({
+        type: "log-end",
+        payload: parsed.payload,
+        publishedAt: Date.now(),
+      })
+    )
+    return
   }
 }
 
@@ -279,8 +409,14 @@ async function handleRunnerCloseAsync(
     socket.data.runnerId,
     "runner.disconnected"
   )
+  socket.unsubscribe(runnerCommandsTopic(socket.data.runnerId))
   publishDashboard(server, hostRuntime, {
     type: "runner-disconnected",
+    hostId: socket.data.hostId,
+    runnerId: socket.data.runnerId,
+  })
+  publishRunnerEvent(server, socket.data.runnerId, "events", {
+    type: "runner.disconnected",
     hostId: socket.data.hostId,
     runnerId: socket.data.runnerId,
   })

@@ -3,7 +3,6 @@ import { redirect } from "react-router-dom"
 
 import type {
   ActivityRecord,
-  RunnerRecord,
   HostRecord,
   HostRuntime,
   SecretRecord,
@@ -20,7 +19,6 @@ type ResourceState<T> = {
 }
 
 type HostResponse = { hosts: HostRecord[] }
-type RunnerResponse = { runners: RunnerRecord[] }
 type SecretResponse = { secrets: SecretRecord[] }
 type HealthResponse = {
   ok: boolean
@@ -53,10 +51,6 @@ export type ManagedAppRecord = {
     source: string
     target: string
     mode?: "ro" | "rw"
-    type?: "volume" | "bind" | "nfs"
-    driver?: string
-    nfsServer?: string
-    nfsExport?: string
   }>
   labels: Record<string, string>
   restart: string | null
@@ -94,14 +88,15 @@ type ManagedStackRecord = {
 
 type AppResponse = { apps: ManagedAppRecord[] }
 type StackResponse = { stacks: ManagedStackRecord[] }
-type ModelResponse = {
-  models: ManagedModelRecord[]
-  inferredModels: ManagedModelRecord[]
+type ModelsResponse = {
+  storedModels: StoredModelRecord[]
   summary: {
-    total: number
-    inferred: number
-    hosts: number
+    stored: number
   }
+  generatedAt: number
+}
+type AgentsResponse = {
+  agents: LlamaAgentRow[]
   generatedAt: number
 }
 type SettingsResponse = {
@@ -123,18 +118,14 @@ type SettingsResponse = {
   generatedAt: number
 }
 
-type ManagedModelRecord = {
+type StoredModelRecord = {
   id: string
   name: string
-  provider: string | null
-  endpoint: string | null
-  hostId: string | null
-  appId: string | null
-  stackId: string | null
-  source: string | null
+  modelString: string
+  quant: string | null
+  reference: string
   createdAt: number
   updatedAt: number
-  host: HostRecord | null
 }
 
 export type HostRuntimeRow = {
@@ -227,10 +218,20 @@ export type AgentModelRow = {
   updatedText: string
 }
 
+export type StoredModelRow = {
+  id: string
+  name: string
+  modelString: string
+  quant: string | null
+  reference: string
+  createdText: string
+  updatedText: string
+}
+
 export type AgentsPageData = {
   agents: LlamaAgentRow[]
   managedApps: ManagedAppRecord[]
-  models: ModelResponse
+  storedModels: StoredModelRow[]
   generatedAt: number
 }
 
@@ -784,25 +785,6 @@ function inferContainerState(status: string) {
   return "stopped"
 }
 
-function readCommandFlagValue(command: string[], ...flags: string[]) {
-  const index = command.findIndex((entry) => flags.includes(entry.trim()))
-  return index >= 0 ? command[index + 1]?.trim() || null : null
-}
-
-function inferSelectedManagedModel(app: ManagedAppRecord | null) {
-  if (!app) {
-    return null
-  }
-
-  return (
-    app.labels["binary-farm.agent.model"] ||
-    app.labels.MODEL ||
-    app.env.MODEL ||
-    readCommandFlagValue(app.command, "-dr", "--docker-repo") ||
-    readCommandFlagValue(app.command, "-m", "--model")
-  )
-}
-
 function inventoryCount(
   inventory: HostRuntime["inventory"] | undefined | null
 ) {
@@ -856,8 +838,14 @@ function managementRuntimeContainers(hosts: HostRecord[]) {
   return flattenRuntimeContainers(hosts).filter(
     (container) =>
       isManagementLabels(container.labels) ||
-      isManagementName(container.name) ||
       isManagementName(container.image)
+  )
+}
+
+function isOwnedRuntimeContainer(labels: Record<string, string>) {
+  return Boolean(
+    labels["binary-farm.managed-app-id"] ||
+    labels["binary-farm.managed-stack-id"]
   )
 }
 
@@ -1141,8 +1129,18 @@ export async function createManagedAppRecord(input: {
   name: string
   hostId?: string | null
   image: string
+  command?: string[]
   env?: Record<string, string>
   secretEnv?: Array<{ secretId: string; env: string }>
+  ports?: Array<{ host?: string; container: string; protocol?: "tcp" | "udp" }>
+  volumes?: Array<{
+    source: string
+    target: string
+    mode?: "ro" | "rw"
+  }>
+  labels?: Record<string, string>
+  network?: string | null
+  restart?: string | null
   desiredStatus?: "running" | "stopped"
 }) {
   return await postJson<{ ok: true; app: Record<string, unknown> | null }>(
@@ -1151,8 +1149,14 @@ export async function createManagedAppRecord(input: {
       name: input.name,
       hostId: input.hostId || null,
       image: input.image,
+      command: input.command,
       env: input.env,
       secretEnv: input.secretEnv,
+      ports: input.ports,
+      volumes: input.volumes,
+      labels: input.labels,
+      network: input.network ?? undefined,
+      restart: input.restart ?? undefined,
       desiredStatus: input.desiredStatus ?? "running",
     }
   )
@@ -1172,10 +1176,6 @@ export async function updateManagedAppRecord(
       source: string
       target: string
       mode?: "ro" | "rw"
-      type?: "volume" | "bind" | "nfs"
-      driver?: string
-      nfsServer?: string
-      nfsExport?: string
     }>
     labels?: Record<string, string>
     stackId?: string | null
@@ -1256,64 +1256,60 @@ export async function deleteManagedStackRecord(id: string) {
   return await deleteJson<{ ok: true }>(`/api/stacks/${id}`)
 }
 
-export async function createManagedModelRecord(input: {
-  name: string
-  provider?: string | null
-  endpoint?: string | null
-  hostId?: string | null
-  appId?: string | null
-  stackId?: string | null
-  source?: string | null
-}) {
-  return await postJson<{ ok: true; model: ManagedModelRecord | null }>(
-    "/api/models",
-    {
-      name: input.name,
-      provider: input.provider ?? null,
-      endpoint: input.endpoint ?? null,
-      hostId: input.hostId ?? null,
-      appId: input.appId ?? null,
-      stackId: input.stackId ?? null,
-      source: input.source ?? null,
-    }
-  )
-}
-
-export async function updateManagedModelRecord(
-  id: string,
-  input: {
-    name: string
-    provider?: string | null
-    endpoint?: string | null
-    hostId?: string | null
-    appId?: string | null
-    stackId?: string | null
-    source?: string | null
-  }
-) {
-  return await patchJson<{ ok: true; model: ManagedModelRecord | null }>(
-    `/api/models/${id}`,
-    {
-      name: input.name,
-      provider: input.provider ?? null,
-      endpoint: input.endpoint ?? null,
-      hostId: input.hostId ?? null,
-      appId: input.appId ?? null,
-      stackId: input.stackId ?? null,
-      source: input.source ?? null,
-    }
-  )
-}
-
-export async function deleteManagedModelRecord(id: string) {
-  return await deleteJson<{ ok: true }>(`/api/models/${id}`)
-}
-
 export async function deployManagedAppRecord(id: string) {
   return await postJson<{ ok: true; result?: unknown; app?: Record<string, unknown> | null }>(
     `/api/apps/${id}/deploy`,
     {}
   )
+}
+
+export async function launchManagedAgentRecord(input: {
+  name: string
+  engine: "llama.cpp" | "vllm"
+  modelReference: string
+  port?: number
+  mountCache: boolean
+  cacheMountSource?: string
+  cacheMountTarget?: string
+}) {
+  return await postJson<{
+    ok: true
+    result?: unknown
+    app?: Record<string, unknown> | null
+    runtime?: Record<string, unknown> | null
+  }>("/api/agents/launch", {
+      name: input.name,
+      engine: input.engine,
+      modelReference: input.modelReference,
+      port: input.port ?? 8000,
+      mountCache: input.mountCache,
+      cacheMountSource: input.cacheMountSource ?? "",
+      cacheMountTarget: input.cacheMountTarget ?? "",
+  })
+}
+
+export async function createStoredModelRecord(input: {
+  name: string
+  modelString: string
+  quant?: string | null
+  refetch?: boolean
+}) {
+  return await postJson<{
+    ok: true
+    model: {
+      id: string
+      name: string
+      modelString: string
+      quant: string | null
+      reference: string
+      createdAt: number
+      updatedAt: number
+    } | null
+  }>("/api/models", input)
+}
+
+export async function deleteStoredModelRecord(id: string) {
+  return await deleteJson<{ ok: true }>(`/api/models/${id}`)
 }
 
 export async function fetchManagedAppLogs(
@@ -1338,6 +1334,18 @@ export async function fetchManagedAppLogs(
     logs: string
     container: unknown
   }>(path, signal)
+}
+
+export async function startManagedAppLogStream(
+  id: string,
+  input: { tail?: number; since?: string; timestamps?: boolean }
+) {
+  return await postJson<{
+    ok: true
+    sessionId: string
+    runnerId: string
+    containerId: string
+  }>(`/api/apps/${id}/logs/stream`, input)
 }
 
 export async function loadRegistryPageData(
@@ -1708,110 +1716,28 @@ export async function loadHostPageData(
 export async function loadAgentsPageData(
   signal: AbortSignal
 ): Promise<AgentsPageData> {
-  const [runnersResponse, modelsResponse, appsResponse] = await Promise.all([
-    fetchJson<RunnerResponse>("/api/runners", signal),
-    fetchJson<ModelResponse>("/api/models", signal),
+  const [agentsResponse, modelsResponse, appsResponse] = await Promise.all([
+    fetchJson<AgentsResponse>("/api/agents", signal),
+    fetchJson<ModelsResponse>("/api/models", signal),
     fetchJson<AppResponse>("/api/apps", signal),
   ])
 
-  const managedAppsById = new Map(
-    appsResponse.apps.map((app) => [app.id, app] as const)
-  )
-
-  const agents = runnersResponse.runners
-    .flatMap((runner) => {
-      const containers = Array.isArray(runner.inventory?.containers)
-        ? runner.inventory?.containers ?? []
-        : []
-
-      return containers
-        .map((container, index) => {
-          const record = isRecord(container) ? container : {}
-          const image = readString(record, ["Image"]) || "n/a"
-          if (!image.toLowerCase().includes("llama.cpp")) {
-            return null
-          }
-
-          const labels = parseLabels(record.Labels)
-          const name =
-            readString(record, ["Names", "Name"]) ||
-            `${runner.hostname || runner.hostId}-llama-${index + 1}`
-          const ports = readString(record, ["Ports"]) || ""
-          const endpointMatch = ports.match(
-            /(?<host>(?:\d{1,3}\.){3}\d{1,3}|localhost|0\.0\.0\.0|\[::\]|::):(?<port>\d+)/u
-          )
-          const host =
-            endpointMatch?.groups?.host === "0.0.0.0" ||
-              endpointMatch?.groups?.host === "[::]" ||
-              endpointMatch?.groups?.host === "::"
-              ? "localhost"
-              : endpointMatch?.groups?.host ?? null
-          const port = endpointMatch?.groups?.port ?? null
-          const imageTag = image.split(":").slice(1).join(":").trim()
-          const modelNameMatch = name.match(
-            /(?:^|[-_/])(?:llama|model|gguf)[-_/]?([a-z0-9][a-z0-9._-]*)/iu
-          )
-          const imageModelMatch = image.match(/:([a-z0-9][a-z0-9._-]*)$/iu)
-          const state = readString(record, ["State"])?.toLowerCase() || ""
-          const status =
-            state === "running" || state === "exited"
-              ? state
-              : readString(record, ["Status", "State"]) || "unknown"
-          const managedAppId =
-            labels["binary-farm.managed-app-id"] ||
-            appsResponse.apps.find(
-              (app) =>
-                app.hostId === runner.hostId &&
-                (app.name === name || app.image === image)
-            )?.id ||
-            null
-          const managedApp = managedAppId
-            ? managedAppsById.get(managedAppId) ?? null
-            : null
-          const selectedModel = inferSelectedManagedModel(managedApp)
-
-          return {
-            id: readString(record, ["ID", "Id", "Names"]) || `${runner.id}:${name}`,
-            name,
-            hostId: runner.hostId,
-            hostName: runner.hostname || runner.hostId,
-            image,
-            endpoint: host && port ? `http://${host}:${port}` : null,
-            status,
-            modelHint:
-              modelNameMatch?.[1] ||
-              imageModelMatch?.[1] ||
-              imageTag ||
-              name,
-            managedAppId,
-            managedAppName: managedApp?.name ?? null,
-            selectedModel,
-            managed: Boolean(managedAppId),
-          } satisfies LlamaAgentRow
-        })
-        .filter((agent): agent is LlamaAgentRow => Boolean(agent))
-    })
-    .sort((a, b) => {
-      if (a.status !== b.status) {
-        if (a.status === "running") {
-          return -1
-        }
-        if (b.status === "running") {
-          return 1
-        }
-      }
-
-      if (a.hostName !== b.hostName) {
-        return a.hostName.localeCompare(b.hostName)
-      }
-
-      return a.name.localeCompare(b.name)
-    })
+  const storedModels = modelsResponse.storedModels
+    .map((model) => ({
+      id: model.id,
+      name: model.name,
+      modelString: model.modelString,
+      quant: model.quant,
+      reference: model.reference,
+      createdText: formatRelativeTime(model.createdAt),
+      updatedText: formatRelativeTime(model.updatedAt),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
 
   return {
-    agents,
+    agents: agentsResponse.agents,
     managedApps: appsResponse.apps,
-    models: modelsResponse,
+    storedModels,
     generatedAt: Date.now(),
   }
 }
@@ -1842,11 +1768,7 @@ export async function loadAppsPageData(
     .map((app) => {
       const runtimeMatches = runtimeContainers.filter((container) => {
         const managedId = container.labels["binary-farm.managed-app-id"]
-        return (
-          managedId === app.id ||
-          (container.hostId === app.hostId &&
-            (container.name === app.name || container.image === app.image))
-        )
+        return managedId === app.id
       })
       runtimeMatches.forEach((match) => observedRuntimeContainerIds.add(match.id))
 
@@ -1888,9 +1810,11 @@ export async function loadAppsPageData(
             : "not observed",
         deploymentState: app.lastDeployError
           ? "failed"
-          : app.lastDeployedAt
-            ? "deployed"
-            : "pending",
+          : runtimeMatches.length > 0
+            ? "running"
+            : app.lastDeployedAt
+              ? "not observed"
+              : "pending",
         lastDeployedText: formatRelativeTime(app.lastDeployedAt),
         lastDeployedBy: app.lastDeployedBy ?? null,
         lastDeployError: app.lastDeployError,
@@ -1907,8 +1831,8 @@ export async function loadAppsPageData(
     .filter(
       (container) =>
         !observedRuntimeContainerIds.has(container.id) &&
+        !isOwnedRuntimeContainer(container.labels) &&
         !isManagementLabels(container.labels) &&
-        !isManagementName(container.name) &&
         !isManagementName(container.image)
     )
     .map((container) => {
@@ -2182,10 +2106,7 @@ export async function loadVolumesPageData(
       const attachedNames = mounts.slice(0, 3).map((container) => container.name)
       const allManagementMounts =
         mounts.length > 0 &&
-        mounts.every(
-          (container) =>
-            isManagementLabels(container.labels) || isManagementName(container.name)
-        )
+        mounts.every((container) => isManagementLabels(container.labels))
       const volumeLooksManaged =
         isManagementName(name) ||
         isManagementLabels(parseLabels(record.Labels)) ||
@@ -2430,89 +2351,7 @@ export async function loadStacksPageData(
 export async function loadDashboardData(
   signal: AbortSignal
 ): Promise<DashboardPageData> {
-  const [health, hosts, apps, stacks, secrets, rawHosts] = await Promise.all([
-    fetchJson<HealthResponse>("/api/health", signal),
-    loadHostPageData(signal),
-    loadAppsPageData(signal),
-    loadStacksPageData(signal),
-    loadSecretsPageData(signal),
-    fetchJson<HostResponse>("/api/hosts", signal),
-  ])
-
-  const activity = (
-    await fetchJson<{
-      activity: Array<{
-        id: number
-        eventType: string
-        hostId: string | null
-        createdAt: number
-      }>
-    }>("/api/activity?limit=8", signal)
-  ).activity
-
-  return {
-    metrics: [
-      {
-        label: "Hosts online",
-        value: `${hosts.summary.online}/${hosts.summary.total}`,
-        hint: `${health.runnersOnline} runners currently connected`,
-      },
-      {
-        label: "Managed apps",
-        value: String(apps.summary.total),
-        hint: `${apps.summary.running} expected to be running`,
-      },
-      {
-        label: "Managed stacks",
-        value: String(stacks.summary.total),
-        hint: `${stacks.summary.services} compose services modeled`,
-      },
-      {
-        label: "Secrets",
-        value: String(secrets.summary.total),
-        hint: "Resolved by runners at runtime",
-      },
-    ],
-    hostResources: rawHosts.hosts.map((host) => {
-      const telemetry = host.runtime?.telemetry
-      const percent = (part?: number, total?: number) =>
-        part !== undefined && total !== undefined && total > 0
-          ? Math.max(0, Math.min(100, Math.round((part / total) * 100)))
-          : 0
-      return {
-        id: host.id,
-        name: host.name,
-        cpu: Math.max(
-          0,
-          Math.min(100, Math.round((telemetry?.cpuUsage ?? 0) * 100))
-        ),
-        memory: percent(telemetry?.memoryUsed, telemetry?.memoryTotal),
-        disk: percent(telemetry?.diskUsed, telemetry?.diskTotal),
-        online: Boolean(host.runtime?.online),
-      }
-    }),
-    topApps: apps.apps
-      .map((app) => ({
-        id: app.id,
-        name: app.name,
-        hostName: app.hostName,
-        replicas: app.runtimeContainerIds.length,
-        state: app.deploymentState,
-        score:
-          app.runtimeContainerIds.length * 3 +
-          app.secrets * 2 +
-          (app.volumes === "none" ? 0 : 1),
-        detail: `${app.runtimeContainerIds.length} replicas, ${app.secrets} secrets, ${app.volumes === "none" ? "no persistent storage" : "persistent storage"}`,
-      }))
-      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
-      .slice(0, 6),
-    activity: activity.map((event) => ({
-      id: event.id,
-      summary: `${event.eventType.replaceAll(".", " ")}${event.hostId ? ` on ${event.hostId}` : ""}`,
-      age: formatRelativeTime(event.createdAt),
-    })),
-    generatedAt: Date.now(),
-  }
+  return fetchJson<DashboardPageData>("/api/dashboard", signal)
 }
 
 function normalizeMemberRecords(value: unknown) {

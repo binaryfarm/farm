@@ -1,5 +1,6 @@
 import os from "node:os"
 
+import { parseJson } from "../parse-json"
 import type { DockerCommand, RuntimeInventory, RuntimeKind, TelemetrySnapshot } from "../docker"
 
 type CommandResult = {
@@ -52,18 +53,6 @@ function parseJsonLines(stdout: string) {
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Record<string, unknown>)
     : []
-}
-// GR - WTF is this?
-function parseJson<T>(stdout: string, fallback: T): T {
-  if (!stdout.trim()) {
-    return fallback
-  }
-
-  try {
-    return JSON.parse(stdout) as T
-  } catch {
-    return fallback
-  }
 }
 // GR - WTF is this?
 function assertOk(result: CommandResult, fallbackMessage: string) {
@@ -285,6 +274,12 @@ export async function executeLocalDockerCommand(command: DockerCommand) {
       }
       if (command.spec.name) {
         argv.push("--name", command.spec.name)
+      }
+      if (command.spec.gpus) {
+        argv.push("--gpus", command.spec.gpus)
+      }
+      if (command.spec.ipc) {
+        argv.push("--ipc", command.spec.ipc)
       }
       for (const [key, value] of Object.entries(command.spec.resolvedEnv ?? command.spec.env ?? {})) {
         argv.push("--env", `${key}=${value}`)

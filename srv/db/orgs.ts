@@ -1,93 +1,59 @@
 import type { SQL } from "bun"
 
-import { Model, persistedPayload, Repository } from "./common"
+import { hydrateModel, hydrateModels, Model, persistedPayload, Repository } from "./common"
 
-export type OrgRow = {
+export class Org extends Model {
   id: string
   name: string
   slug: string
   created_at: number
   updated_at: number
-}
 
-export type SiloRow = {
-  id: string
-  org_id: string
-  name: string
-  slug: string
-  created_at: number
-  updated_at: number
-}
-
-export type TeamRow = {
-  id: string
-  org_id: string
-  name: string
-  slug: string
-  created_at: number
-  updated_at: number
-}
-
-export class OrgModel extends Model {
-  name: string
-  slug: string
-
-  constructor(
-    id = "",
-    name = "",
-    slug = "",
-    createdAt?: number,
-    updatedAt?: number
-  ) {
-    super(id, "orgs")
-    this.name = name
-    this.slug = slug
-    this.created_at = createdAt
-    this.updated_at = updatedAt
+  constructor() {
+    super("orgs")
+    this.id = ""
+    this.name = ""
+    this.slug = ""
+    this.created_at = 0
+    this.updated_at = 0
   }
 }
 
-export class TeamModel extends Model {
+export class Team extends Model {
+  id: string
   org_id: string
   name: string
   slug: string
+  created_at: number
+  updated_at: number
 
-  constructor(
-    id = "",
-    orgId = "",
-    name = "",
-    slug = "",
-    createdAt?: number,
-    updatedAt?: number
-  ) {
-    super(id, "teams")
-    this.org_id = orgId
-    this.name = name
-    this.slug = slug
-    this.created_at = createdAt
-    this.updated_at = updatedAt
+  constructor() {
+    super("teams")
+    this.id = ""
+    this.org_id = ""
+    this.name = ""
+    this.slug = ""
+    this.created_at = 0
+    this.updated_at = 0
   }
 }
 
-export class SiloModel extends Model {
+export class Silo extends Model {
+  id: string
   org_id: string
   name: string
   slug: string
+  created_at: number
+  updated_at: number
 
-  constructor(
-    id = "",
-    orgId = "",
-    name = "",
-    slug = "",
-    createdAt?: number,
-    updatedAt?: number
-  ) {
-    super(id, "silos")
-    this.org_id = orgId
-    this.name = name
-    this.slug = slug
-    this.created_at = createdAt
-    this.updated_at = updatedAt
+  constructor() {
+    super("silos")
+    this.id = ""
+    this.org_id = ""
+    this.name = ""
+    this.slug = ""
+    this.created_at = 0
+    this.updated_at = 0
   }
 }
 
@@ -112,7 +78,7 @@ function nextTeamId(name: string) {
     .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
 }
 
-function toOrgRow(input: {
+function toPersistedOrg(input: {
   id: string
   name: string
   slug: string
@@ -128,25 +94,7 @@ function toOrgRow(input: {
   })
 }
 
-function toTeamRow(input: {
-  id: string
-  orgId: string
-  name: string
-  slug: string
-  createdAt?: number
-  updatedAt: number
-}) {
-  return persistedPayload.from({
-    id: input.id,
-    org_id: input.orgId,
-    name: input.name,
-    slug: input.slug,
-    created_at: input.createdAt,
-    updated_at: input.updatedAt,
-  })
-}
-
-function toSiloRow(input: {
+function toPersistedTeam(input: {
   id: string
   orgId: string
   name: string
@@ -164,27 +112,45 @@ function toSiloRow(input: {
   })
 }
 
-export class OrgRepository extends Repository<OrgModel> {
+function toPersistedSilo(input: {
+  id: string
+  orgId: string
+  name: string
+  slug: string
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    org_id: input.orgId,
+    name: input.name,
+    slug: input.slug,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
+export class OrgRepository extends Repository<Org> {
   constructor(sql: SQL) {
-    super(sql, new OrgModel())
+    super(sql, new Org())
   }
 
   async list() {
-    return await this.sql<OrgRow[]>`
+    return hydrateModels(this.model, await this.sql<Org[]>`
       SELECT id, name, slug, created_at, updated_at
       FROM orgs
       ORDER BY name, id
-    `
+    `)
   }
 
   async get(id: string) {
-    const [row] = await this.sql<OrgRow[]>`
+    const [row] = await this.sql<Org[]>`
       SELECT id, name, slug, created_at, updated_at
       FROM orgs
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ?? null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async create(input: { name: string; slug: string }) {
@@ -192,7 +158,7 @@ export class OrgRepository extends Repository<OrgModel> {
     const name = input.name.trim()
     const slug = input.slug.trim()
     const id = nextOrgId(name)
-    const row = toOrgRow({
+    const row = toPersistedOrg({
       id,
       name,
       slug,
@@ -206,13 +172,13 @@ export class OrgRepository extends Repository<OrgModel> {
   }
 
   async findBySlug(slug: string) {
-    const [row] = await this.sql<OrgRow[]>`
+    const [row] = await this.sql<Org[]>`
       SELECT id, name, slug, created_at, updated_at
       FROM orgs
       WHERE slug = ${slug.trim()}
       LIMIT 1
     `
-    return row ?? null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async findWithTeams(id: string) {
@@ -221,12 +187,12 @@ export class OrgRepository extends Repository<OrgModel> {
       return null
     }
 
-    const teams = await this.sql<TeamRow[]>`
+    const teams = hydrateModels(new Team(), await this.sql<Team[]>`
       SELECT id, org_id, name, slug, created_at, updated_at
       FROM teams
       WHERE org_id = ${id}
       ORDER BY name, id
-    `
+    `)
 
     return {
       ...org,
@@ -235,28 +201,28 @@ export class OrgRepository extends Repository<OrgModel> {
   }
 }
 
-export class TeamRepository extends Repository<TeamModel> {
+export class TeamRepository extends Repository<Team> {
   constructor(sql: SQL) {
-    super(sql, new TeamModel())
+    super(sql, new Team())
   }
 
   async listByOrg(orgId: string) {
-    return await this.sql<TeamRow[]>`
+    return hydrateModels(this.model, await this.sql<Team[]>`
       SELECT id, org_id, name, slug, created_at, updated_at
       FROM teams
       WHERE org_id = ${orgId}
       ORDER BY name, id
-    `
+    `)
   }
 
   async get(id: string) {
-    const [row] = await this.sql<TeamRow[]>`
+    const [row] = await this.sql<Team[]>`
       SELECT id, org_id, name, slug, created_at, updated_at
       FROM teams
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ?? null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async create(input: { orgId: string; name: string; slug: string }) {
@@ -264,7 +230,7 @@ export class TeamRepository extends Repository<TeamModel> {
     const name = input.name.trim()
     const slug = input.slug.trim()
     const id = nextTeamId(name)
-    const row = toTeamRow({
+    const row = toPersistedTeam({
       id,
       orgId: input.orgId,
       name,
@@ -286,23 +252,23 @@ export class TeamRepository extends Repository<TeamModel> {
   }
 
   async findBySilo(siloId: string) {
-    return await this.sql<TeamRow[]>`
+    return hydrateModels(this.model, await this.sql<Team[]>`
       SELECT teams.id, teams.org_id, teams.name, teams.slug, teams.created_at, teams.updated_at
       FROM teams
       INNER JOIN team_silos ON team_silos.team_id = teams.id
       WHERE team_silos.silo_id = ${siloId}
       ORDER BY teams.name, teams.id
-    `
+    `)
   }
 
   async findByOperator(userId: string) {
-    return await this.sql<TeamRow[]>`
+    return hydrateModels(this.model, await this.sql<Team[]>`
       SELECT teams.id, teams.org_id, teams.name, teams.slug, teams.created_at, teams.updated_at
       FROM teams
       INNER JOIN team_members ON team_members.team_id = teams.id
       WHERE team_members.user_id = ${userId}
       ORDER BY teams.name, teams.id
-    `
+    `)
   }
 
   async addMember(teamId: string, userId: string) {
@@ -363,28 +329,28 @@ export class TeamRepository extends Repository<TeamModel> {
   }
 }
 
-export class SiloRepository extends Repository<SiloModel> {
+export class SiloRepository extends Repository<Silo> {
   constructor(sql: SQL) {
-    super(sql, new SiloModel())
+    super(sql, new Silo())
   }
 
   async findByOrg(orgId: string) {
-    return await this.sql<SiloRow[]>`
+    return hydrateModels(this.model, await this.sql<Silo[]>`
       SELECT id, org_id, name, slug, created_at, updated_at
       FROM silos
       WHERE org_id = ${orgId}
       ORDER BY name, id
-    `
+    `)
   }
 
   async get(id: string) {
-    const [row] = await this.sql<SiloRow[]>`
+    const [row] = await this.sql<Silo[]>`
       SELECT id, org_id, name, slug, created_at, updated_at
       FROM silos
       WHERE id = ${id}
       LIMIT 1
     `
-    return row ?? null
+    return hydrateModel(this.model, row ?? null)
   }
 
   async create(input: { orgId: string; name: string; slug: string }) {
@@ -392,7 +358,7 @@ export class SiloRepository extends Repository<SiloModel> {
     const name = input.name.trim()
     const slug = input.slug.trim()
     const id = nextSiloId(name)
-    const row = toSiloRow({
+    const row = toPersistedSilo({
       id,
       orgId: input.orgId,
       name,
@@ -414,13 +380,13 @@ export class SiloRepository extends Repository<SiloModel> {
   }
 
   async findByTeam(teamId: string) {
-    return await this.sql<SiloRow[]>`
+    return hydrateModels(this.model, await this.sql<Silo[]>`
       SELECT silos.id, silos.org_id, silos.name, silos.slug, silos.created_at, silos.updated_at
       FROM silos
       INNER JOIN team_silos ON team_silos.silo_id = silos.id
       WHERE team_silos.team_id = ${teamId}
       ORDER BY silos.name, silos.id
-    `
+    `)
   }
 
   async findByUser(userId: string) {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 
 import { logActivity } from "../db/db"
 import { activityLogRepository } from "../db/system"
-import { operatorRepository, sessionRepository } from "../db/users"
+import { normalizeOperatorRole, operatorRepository, sessionRepository } from "../db/users"
 import { ensureOperator, operatorUsername } from "../auth/session"
 import { emailMatchesOrgDomain, getOrgEmailDomain, normalizeOperatorEmail } from "../auth/config"
 import { hashSecret } from "../security"
@@ -12,6 +12,30 @@ import { FORBIDDEN, UNAUTHORIZED } from "srv/auth/response"
 
 function validatePassword(password: string) {
   return password.trim().length >= 10
+}
+
+function operatorResponse(operator: {
+  id: string
+  username: string
+  email: string | null
+  orgId: string | null
+  role: string
+  localAuthEnabled: boolean
+  mustChangePassword: boolean
+  createdAt: number
+  lastLoginAt: number | null
+}) {
+  return {
+    id: operator.id,
+    username: operator.username,
+    email: operator.email,
+    orgId: operator.orgId,
+    role: normalizeOperatorRole(operator.role),
+    localAuthEnabled: operator.localAuthEnabled,
+    mustChangePassword: operator.mustChangePassword,
+    createdAt: operator.createdAt,
+    lastLoginAt: operator.lastLoginAt,
+  }
 }
 
 export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
@@ -29,7 +53,9 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
         return UNAUTHORIZED()
       }
 
-      return Response.json({ operators: await operatorRepository.list() })
+      return Response.json({
+        operators: (await operatorRepository.list()).map(operatorResponse),
+      })
     },
     POST: async (request: Request) => {
       if (!(await ensureOperator(request))) {
@@ -109,7 +135,10 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           },
         })
 
-        return Response.json({ ok: true, operator })
+        return Response.json({
+          ok: true,
+          operator: operator ? operatorResponse(operator) : null,
+        })
       } catch (error) {
         return Response.json(
           {
@@ -174,7 +203,10 @@ export function registerOperatorsRoutes(app: RouteMap, ctx: AppContext) {
           },
         })
 
-        return Response.json({ ok: true, operator })
+        return Response.json({
+          ok: true,
+          operator: operator ? operatorResponse(operator) : null,
+        })
       } catch (error) {
         return Response.json(
           {

@@ -1,15 +1,16 @@
 import {
   computeStackDraftStatus,
-  type ManagedApp,
-  type ManagedModel,
-  type ManagedStack,
   type StackDraftStatus,
 } from "../db/db"
+import { ManagedApp } from "../db/apps"
 import { hostRepository } from "../db/hosts"
 import { managedAppRepository } from "../db/apps"
 import { managedStackRepository } from "../db/stacks"
+import { ManagedStack } from "../db/stacks"
+import { StackDefinition, StackHistory } from "../db/stacks"
 import { secretRepository } from "../db/secrets"
 import { docker, type RuntimeInventory, type TelemetrySnapshot } from "../docker"
+import { buildVllmContainerSpec } from "./vllm"
 
 export type HostRef = {
   id: string
@@ -18,21 +19,90 @@ export type HostRef = {
   isLocal: boolean
 }
 
-export type ManagedAppResponse = ManagedApp & {
+export type ManagedAppResponse = {
+  id: string
+  name: string
+  hostId: string | null
+  siloId: string | null
+  stackId: string | null
+  image: string
+  command: string[]
+  env: Record<string, string>
+  secretEnv: Array<{ secretId: string; env: string }>
+  ports: Array<{ host?: string; container: string; protocol?: "tcp" | "udp" }>
+  volumes: Array<{
+    source: string
+    target: string
+    mode?: "ro" | "rw"
+  }>
+  labels: Record<string, string>
+  network: string | null
+  restart: string | null
+  desiredStatus: "running" | "stopped"
+  lastDeployedAt: number | null
+  lastDeployError: string | null
+  lastDeployedBy: string | null
+  createdAt: number
+  updatedAt: number
   host: HostRef | null
 }
 
-export type ManagedStackResponse = ManagedStack & {
+export type ManagedStackResponse = {
+  id: string
+  name: string
+  hostId: string | null
+  siloId: string | null
+  composeYaml: string
+  env: Record<string, string>
+  secretEnv: Array<{ secretId: string; env: string }>
+  desiredStatus: "running" | "stopped"
+  lastDeployedAt: number | null
+  lastDeployError: string | null
+  lastDeployedBy: string | null
+  createdAt: number
+  updatedAt: number
   host: HostRef | null
   draftStatus: StackDraftStatus
   definition: {
     composeYaml: string
     env: Record<string, string>
+    secretEnv: Array<{ secretId: string; env: string }>
     deployedAt: number | null
   } | null
 }
 
-export type ManagedModelResponse = ManagedModel & {
+export type ManagedStackHistoryResponse = {
+  id: number
+  stackId: string
+  reason: string
+  createdAt: number
+}
+
+export type AgentAppResponse = {
+  id: string
+  name: string
+  provider: string | null
+  endpoint: string | null
+  hostId: string | null
+  appId: string | null
+  stackId: string | null
+  source: string | null
+  createdAt: number
+  updatedAt: number
+  host: HostRef | null
+}
+
+export type AvailableModelResponse = {
+  id: string
+  name: string
+  provider: string | null
+  endpoint: string | null
+  hostId: string | null
+  appId: string | null
+  stackId: string | null
+  source: string | null
+  createdAt: number
+  updatedAt: number
   host: HostRef | null
 }
 
@@ -199,7 +269,12 @@ export async function hostSnapshot(
 ) {
   const hosts = await hostRepository.list()
   return hosts.map((host) => ({
-    ...host,
+    id: host.id,
+    name: host.name,
+    ip: host.ip,
+    sshKey: host.readSshKey(),
+    createdAt: host.created_at,
+    updatedAt: host.updated_at,
     runtime: runtimeSnapshot(hostRuntime, host.id),
     isLocal: host.id === localHostId,
   }))
@@ -440,56 +515,126 @@ export async function findManagedAppContainers(
   app: ManagedApp
 ) {
   const containers = await flattenRuntimeContainers(hostRuntime, localHostId)
-  return containers.filter((container) => {
-    const managedId = container.labels["binary-farm.managed-app-id"]
-    const managedStack = container.labels["binary-farm.managed-stack-id"]
-    return (
-      managedId === app.id ||
-      managedStack === app.stackId ||
-      (container.hostId === app.hostId &&
-        (container.name === app.name || container.image === app.image))
-    )
-  })
+  return containers.filter(
+    (container) => container.labels["binary-farm.managed-app-id"] === app.id
+  )
 }
 
 export function setDeploymentLabels(base: Record<string, string>, app: ManagedApp) {
+  const stackId = app.readStackId()
   return {
     ...base,
-    "binary-farm.managed": "true",
     "binary-farm.managed-app-id": app.id,
     "binary-farm.managed-app-name": app.name,
-    ...(app.stackId ? { "binary-farm.managed-stack-id": app.stackId } : {}),
+    ...(stackId ? { "binary-farm.managed-stack-id": stackId } : {}),
   }
 }
 
-function sanitizeContainerName(name: string, fallbackId: string) {
-  const normalized = name
-    .trim()
-    .replace(/[^A-Za-z0-9_.-]+/g, "-")
-    .replace(/^[^A-Za-z0-9]+/, "")
-    .replace(/-+/g, "-")
-    .replace(/[.-]+$/g, "")
-
-  if (normalized) {
-    return normalized
-  }
-
-  return `app-${fallbackId.replace(/[^A-Za-z0-9_.-]+/g, "-")}`
+export function nextRuntimeContainerName(_app: ManagedApp) {
+  return crypto.randomUUID()
 }
 
-export async function buildAppDeployCommand(app: ManagedApp) {
+export async function buildAppDeployCommand(
+  app: ManagedApp,
+  options: { runtimeName?: string } = {}
+) {
+  const runtimeName = options.runtimeName ?? nextRuntimeContainerName(app)
+
+  if (app.readAgentProvider() === "vllm") {
+    const command = app.readCommand()
+    const serveIndex = command.findIndex((entry) => entry.trim() === "serve")
+    const modelIndex = command.findIndex((entry) => entry.trim() === "--model")
+    const positionalModel =
+      command.find((entry, index) => {
+        const trimmed = entry.trim()
+        if (!trimmed || trimmed.startsWith("-")) {
+          return false
+        }
+
+        if (index > 0 && command[index - 1]?.trim() === "serve") {
+          return false
+        }
+
+        return true
+      })?.trim() ?? null
+    const model =
+      (modelIndex >= 0 ? command[modelIndex + 1]?.trim() : null) ||
+      (serveIndex >= 0 ? command[serveIndex + 1]?.trim() : null) ||
+      positionalModel ||
+      app.readAgentModelNames()[0] ||
+      app.readEnv().MODEL
+
+    if (!model) {
+      throw new Error(`Unable to determine vLLM model for ${app.name}`)
+    }
+
+    let removedPositionalModel = false
+    const extraArgs = command.filter((entry, index) => {
+      const trimmed = entry.trim()
+      const previous = command[index - 1]?.trim()
+      const next = command[index + 1]?.trim()
+      if (
+        trimmed === "--model" ||
+        previous === "--model" ||
+        trimmed === "--host" ||
+        previous === "--host" ||
+        trimmed === "--port" ||
+        previous === "--port" ||
+        trimmed === "--uds" ||
+        previous === "--uds"
+      ) {
+        return false
+      }
+
+      if (trimmed === "serve" && next === model) {
+        return false
+      }
+
+      if (previous === "serve") {
+        return false
+      }
+
+      if (
+        !removedPositionalModel &&
+        trimmed === model &&
+        !trimmed.startsWith("-")
+      ) {
+        removedPositionalModel = true
+        return false
+      }
+
+      return true
+    })
+
+    return docker.containers.deploy({
+      ...buildVllmContainerSpec({
+        name: runtimeName,
+        model,
+        env: app.readEnv(),
+        ports: app.readPorts(),
+        volumes: app.readVolumes(),
+        labels: setDeploymentLabels(app.readLabels(), app),
+        restart: app.readRestart() ?? undefined,
+        network: app.readNetwork() ?? undefined,
+        extraArgs,
+      }),
+      secretEnv: app.readSecretEnv(),
+      resolvedEnv: await secretRepository.resolveSecretEnv(app.readSecretEnv()),
+    })
+  }
+
   return docker.containers.deploy({
-    name: sanitizeContainerName(app.name, app.id),
+    name: runtimeName,
     image: app.image,
-    command: app.command,
-    env: app.env,
-    secretEnv: app.secretEnv,
-    resolvedEnv: await secretRepository.resolveSecretEnv(app.secretEnv),
-    ports: app.ports,
-    volumes: app.volumes,
-    labels: setDeploymentLabels(app.labels, app),
-    restart: app.restart ?? undefined,
-    network: app.network ?? undefined,
+    command: app.readCommand(),
+    env: app.readEnv(),
+    secretEnv: app.readSecretEnv(),
+    resolvedEnv: await secretRepository.resolveSecretEnv(app.readSecretEnv()),
+    ports: app.readPorts(),
+    volumes: app.readVolumes(),
+    labels: setDeploymentLabels(app.readLabels(), app),
+    restart: app.readRestart() ?? undefined,
+    network: app.readNetwork() ?? undefined,
     detach: true,
   })
 }
@@ -497,10 +642,10 @@ export async function buildAppDeployCommand(app: ManagedApp) {
 export async function buildStackDeployCommand(stack: ManagedStack) {
   return docker.stacks.deploy({
     stack: stack.name,
-    composeYaml: stack.composeYaml,
-    env: stack.env,
-    secretEnv: stack.secretEnv,
-    resolvedEnv: await secretRepository.resolveSecretEnv(stack.secretEnv),
+    composeYaml: stack.compose_yaml,
+    env: stack.readEnv(),
+    secretEnv: stack.readSecretEnv(),
+    resolvedEnv: await secretRepository.resolveSecretEnv(stack.readSecretEnv()),
   })
 }
 
@@ -509,8 +654,27 @@ export function toManagedAppResponse(
   refs: Map<string, HostRef>
 ): ManagedAppResponse {
   return {
-    ...app,
-    host: app.hostId ? (refs.get(app.hostId) ?? null) : null,
+    id: app.id,
+    name: app.name,
+    hostId: app.readHostId(),
+    siloId: app.readSiloId(),
+    stackId: app.readStackId(),
+    image: app.image,
+    command: app.readCommand(),
+    env: app.readEnv(),
+    secretEnv: app.readSecretEnv(),
+    ports: app.readPorts(),
+    volumes: app.readVolumes(),
+    labels: app.readLabels(),
+    network: app.readNetwork(),
+    restart: app.readRestart(),
+    desiredStatus: app.readDesiredStatus(),
+    lastDeployedAt: app.last_deployed_at,
+    lastDeployError: app.last_deploy_error,
+    lastDeployedBy: app.readLastDeployedBy(),
+    createdAt: app.created_at,
+    updatedAt: app.updated_at,
+    host: app.readHostId() ? (refs.get(app.readHostId()!) ?? null) : null,
   }
 }
 
@@ -518,67 +682,98 @@ export async function toManagedStackResponse(
   stack: ManagedStack,
   refs: Map<string, HostRef>
 ): Promise<ManagedStackResponse> {
+  const definition = await managedStackRepository.getDefinition(stack.id)
   return {
-    ...stack,
-    host: stack.hostId ? (refs.get(stack.hostId) ?? null) : null,
+    id: stack.id,
+    name: stack.name,
+    hostId: stack.readHostId(),
+    siloId: stack.readSiloId(),
+    composeYaml: stack.compose_yaml,
+    env: stack.readEnv(),
+    secretEnv: stack.readSecretEnv(),
+    desiredStatus: stack.readDesiredStatus(),
+    lastDeployedAt: stack.last_deployed_at,
+    lastDeployError: stack.last_deploy_error,
+    lastDeployedBy: stack.readLastDeployedBy(),
+    createdAt: stack.created_at,
+    updatedAt: stack.updated_at,
+    host: stack.readHostId() ? (refs.get(stack.readHostId()!) ?? null) : null,
     draftStatus: await computeStackDraftStatus(stack),
-    definition: await managedStackRepository.getDefinition(stack.id),
+    definition: definition ? toManagedStackDefinitionResponse(definition) : null,
   }
 }
 
-export function toManagedModelResponse(
-  model: ManagedModel,
-  refs: Map<string, HostRef>
-): ManagedModelResponse {
+export function toManagedStackDefinitionResponse(definition: StackDefinition) {
   return {
-    ...model,
-    host: model.hostId ? (refs.get(model.hostId) ?? null) : null,
+    composeYaml: definition.readComposeYaml(),
+    env: definition.readEnv(),
+    secretEnv: definition.readSecretEnv(),
+    deployedAt: definition.deployed_at,
   }
 }
 
-export async function inferModelsFromApps(
+export function toManagedStackHistoryResponse(
+  history: StackHistory
+): ManagedStackHistoryResponse {
+  return {
+    id: history.id,
+    stackId: history.readStackId(),
+    reason: history.reason,
+    createdAt: history.readCreatedAt(),
+  }
+}
+
+export function toAgentAppResponse(
+  app: ManagedApp,
+  refs: Map<string, HostRef>
+): AgentAppResponse {
+  return {
+    id: app.id,
+    name: app.name,
+    provider: app.readAgentProvider(),
+    endpoint: app.readAgentEndpoint(),
+    hostId: app.readHostId(),
+    appId: app.id,
+    stackId: app.readStackId(),
+    source: "app",
+    createdAt: app.created_at,
+    updatedAt: app.updated_at,
+    host: app.readHostId() ? (refs.get(app.readHostId()!) ?? null) : null,
+  }
+}
+
+export async function listAgentApps(
   hostRuntime: Map<string, HostRuntimeState>,
   localHostId: string
 ) {
   const refs = await hostRefMap(hostRuntime, localHostId)
-  const models = new Map<string, ManagedModelResponse>()
+  const apps = await managedAppRepository.list()
+  return apps
+    .filter((app) => app.isAgent())
+    .map((app) => toAgentAppResponse(app, refs))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export async function listAvailableModelsFromApps(
+  hostRuntime: Map<string, HostRuntimeState>,
+  localHostId: string
+) {
+  const refs = await hostRefMap(hostRuntime, localHostId)
+  const models = new Map<string, AvailableModelResponse>()
   const apps = await managedAppRepository.list()
 
   for (const app of apps) {
-    const labelValues = [
-      app.labels.MODEL,
-      app.labels.MODELS,
-      app.labels.model,
-      app.labels.models,
-    ]
-      .filter((value): value is string => Boolean(value))
-      .flatMap((value) =>
-        value
-          .split(/[,\s]+/u)
-          .map((entry) => entry.trim())
-          .filter(Boolean)
-      )
+    if (!app.isAgent()) {
+      continue
+    }
 
-    const provider =
-      app.image.toLowerCase().includes("ollama")
-        ? "ollama"
-        : app.image.toLowerCase().includes("vllm")
-          ? "vllm"
-          : app.image.toLowerCase().includes("litellm")
-            ? "litellm"
-            : app.image.toLowerCase().includes("openai")
-              ? "openai"
-              : "llama.cpp"
+    const provider = app.readAgentProvider()
+    const endpoint = app.readAgentEndpoint()
+    const modelNames = app.readAgentModelNames()
 
-    const endpoint =
-      app.labels.DOMAIN ||
-      app.labels.domain ||
-      app.labels["binary-farm.endpoint"] ||
-      null
-    const modelNames =
-      labelValues.length > 0
-        ? labelValues
-        : [app.image.split(":")[1] || app.image].filter(Boolean)
+    if (!provider || modelNames.length === 0) {
+      continue
+    }
 
     for (const modelName of modelNames) {
       const key = `${provider}:${endpoint ?? "unpublished"}:${modelName}:${app.id}`
@@ -591,13 +786,13 @@ export async function inferModelsFromApps(
         name: modelName,
         provider,
         endpoint,
-        hostId: app.hostId,
+        hostId: app.readHostId(),
         appId: app.id,
-        stackId: app.stackId,
-        source: labelValues.length > 0 ? "label" : "inferred",
-        createdAt: app.createdAt,
-        updatedAt: app.updatedAt,
-        host: app.hostId ? (refs.get(app.hostId) ?? null) : null,
+        stackId: app.readStackId(),
+        source: "app-label",
+        createdAt: app.created_at,
+        updatedAt: app.updated_at,
+        host: app.readHostId() ? (refs.get(app.readHostId()!) ?? null) : null,
       })
     }
   }

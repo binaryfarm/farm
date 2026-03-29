@@ -77,14 +77,17 @@ function inferEndpoint(ports: string) {
   return `http://${normalizeEndpointHost(match.groups.host)}:${match.groups.port}`
 }
 
-function inferModelHint(name: string, image: string) {
+function inferModelHint(image: string, labels: Record<string, string>) {
   const imageTag = image.split(":").slice(1).join(":").trim()
-  const nameMatch = name.match(
-    /(?:^|[-_/])(?:llama|model|gguf)[-_/]?([a-z0-9][a-z0-9._-]*)/iu
-  )
   const imageMatch = image.match(/:([a-z0-9][a-z0-9._-]*)$/iu)
 
-  return nameMatch?.[1] || imageMatch?.[1] || imageTag || null
+  return (
+    labels["binary-farm.agent.model"] ||
+    labels.MODEL ||
+    imageMatch?.[1] ||
+    imageTag ||
+    null
+  )
 }
 
 async function readRequestedModel(request: Request) {
@@ -148,6 +151,15 @@ function listLiveAgents(
       const container = containers[index]
       const record = isRecord(container) ? container : {}
       const image = readString(record, ["Image", "image"])
+      const labels = isRecord(record.Labels)
+        ? Object.fromEntries(
+            Object.entries(record.Labels).flatMap(([key, value]) =>
+              typeof value === "string" && value.trim()
+                ? [[key, value.trim()]]
+                : []
+            )
+          )
+        : {}
       if (!image.toLowerCase().includes("llama.cpp")) {
         continue
       }
@@ -174,7 +186,7 @@ function listLiveAgents(
         name,
         hostId: runtime.hostId,
         endpoint,
-        modelHint: inferModelHint(name, image),
+        modelHint: inferModelHint(image, labels),
       }
 
       agents.push({
