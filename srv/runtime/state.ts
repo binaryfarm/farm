@@ -109,6 +109,8 @@ export type AvailableModelResponse = {
 export type HostRuntimeState = {
   hostId: string
   runnerId: string | null
+  swarmId: string | null
+  swarmRole: "manager" | "worker" | null
   hostname: string
   platform: string
   version: string
@@ -252,6 +254,8 @@ export function runtimeSnapshot(
   return {
     hostId: runtime.hostId,
     runnerId: runtime.runnerId,
+    swarmId: runtime.swarmId,
+    swarmRole: runtime.swarmRole,
     hostname: runtime.hostname,
     platform: runtime.platform,
     version: runtime.version,

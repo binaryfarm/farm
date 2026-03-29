@@ -3,6 +3,7 @@ import {
   runnerRepository,
 } from "../db/hosts"
 import { logActivity } from "../db/db"
+import { swarmRepository } from "../db/swarm"
 import type { RunnerHelloPayload, RunnerToHostMessage } from "../docker"
 import { hostSnapshot } from "../runtime/state"
 import { verifySecret } from "../security"
@@ -25,6 +26,22 @@ export function runnerTopic(runnerId: string, channel: string) {
 
 export function runnerCommandsTopic(runnerId: string) {
   return runnerTopic(runnerId, "commands")
+}
+
+export function swarmTopic(swarmId: string, channel: string) {
+  return `bf:swarm:${swarmId}:${channel}`
+}
+
+export function swarmCommandsTopic(swarmId: string) {
+  return swarmTopic(swarmId, "commands")
+}
+
+export function swarmEventsTopic(swarmId: string) {
+  return swarmTopic(swarmId, "events")
+}
+
+export function swarmTelemetryTopic(swarmId: string) {
+  return swarmTopic(swarmId, "telemetry")
 }
 
 export function runnerEventsTopic(runnerId: string) {
@@ -100,10 +117,23 @@ async function verifyRunnerHello(payload: RunnerHelloPayload) {
       return { ok: false as const, error: "Host is not registered" }
     }
 
+    if (payload.swarmId) {
+      const swarm = await swarmRepository.findByDockerSwarmId(payload.swarmId)
+      return {
+        ok: true as const,
+        hostId: runner.hostId,
+        runnerId: runner.id,
+        farmSwarmId: swarm?.id ?? null,
+        swarmRole: payload.swarmRole ?? null,
+      }
+    }
+
     return {
       ok: true as const,
       hostId: runner.hostId,
       runnerId: runner.id,
+      farmSwarmId: null,
+      swarmRole: null,
     }
   }
 
@@ -126,6 +156,8 @@ function syncRuntimeState(
   hostRuntime.set(payload.hostId, {
     hostId: payload.hostId,
     runnerId: payload.runnerId,
+    swarmId: previous?.swarmId ?? null,
+    swarmRole: previous?.swarmRole ?? null,
     hostname: payload.hostname,
     platform: payload.platform,
     version: payload.version,
@@ -199,6 +231,11 @@ async function handleRunnerMessageAsync(
     socket.data.runnerId = verification.runnerId
     socket.data.authenticated = true
     socket.subscribe(runnerCommandsTopic(verification.runnerId))
+    if (verification.farmSwarmId) {
+      socket.subscribe(swarmCommandsTopic(verification.farmSwarmId))
+      socket.data.swarmId = verification.farmSwarmId
+      socket.data.swarmRole = verification.swarmRole ?? undefined
+    }
     syncRuntimeState(
       {
         runnerId: verification.runnerId,
@@ -210,6 +247,11 @@ async function handleRunnerMessageAsync(
       socket,
       hostRuntime
     )
+    const runtime = hostRuntime.get(verification.hostId)
+    if (runtime) {
+      runtime.swarmId = verification.farmSwarmId
+      runtime.swarmRole = verification.swarmRole
+    }
     publishDashboard(server, hostRuntime, {
       type: "runner-connected",
       hostId: verification.hostId,
@@ -410,6 +452,9 @@ async function handleRunnerCloseAsync(
     "runner.disconnected"
   )
   socket.unsubscribe(runnerCommandsTopic(socket.data.runnerId))
+  if (socket.data.swarmId) {
+    socket.unsubscribe(swarmCommandsTopic(socket.data.swarmId))
+  }
   publishDashboard(server, hostRuntime, {
     type: "runner-disconnected",
     hostId: socket.data.hostId,

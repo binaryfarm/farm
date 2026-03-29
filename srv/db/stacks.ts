@@ -2,14 +2,40 @@ import type { SQL } from "bun"
 
 import { parseJson } from "../parse-json"
 import type { SecretEnvBinding } from "../docker"
-import type {
-  ManagedDesiredStatus,
-  ManagedStackInput,
-  ManagedStackSummary,
-  ManagedStackUpdateInput,
-} from "./db"
 import { logActivity } from "./activity"
-import { hydrateModel, hydrateModels, Model, persistedPayload, Repository } from "./common"
+import {
+  hydrateModel,
+  hydrateModels,
+  Model,
+  normalizeSecretEnvBindings,
+  normalizeStringRecord,
+  normalizeText,
+  parseManagedDesiredStatus,
+  persistedPayload,
+  Repository,
+  type ManagedDesiredStatus,
+} from "./common"
+
+export type ManagedStackSummary = {
+  total: number
+  running: number
+  stopped: number
+  hosted: number
+  withSecrets: number
+  composeChars: number
+}
+
+export type ManagedStackInput = {
+  id?: string
+  name: string
+  hostId?: string | null
+  composeYaml: string
+  env?: Record<string, string> | null
+  secretEnv?: SecretEnvBinding[] | null
+  desiredStatus?: ManagedDesiredStatus
+}
+
+export type ManagedStackUpdateInput = Partial<ManagedStackInput>
 
 export class ManagedStack extends Model {
   id: string
@@ -44,11 +70,11 @@ export class ManagedStack extends Model {
   }
 
   readHostId() {
-    return normalizeHostId(this.host_id)
+    return normalizeText(this.host_id)
   }
 
   readSiloId() {
-    return normalizeHostId(this.silo_id)
+    return normalizeText(this.silo_id)
   }
 
   readEnv() {
@@ -64,7 +90,7 @@ export class ManagedStack extends Model {
   }
 
   readLastDeployedBy() {
-    return normalizeHostId(this.last_deployed_by)
+    return normalizeText(this.last_deployed_by)
   }
 }
 
@@ -147,53 +173,6 @@ export class StackHistory extends Model {
   }
 }
 
-function normalizeHostId(value?: string | null) {
-  const normalized = value?.trim()
-  return normalized ? normalized : null
-}
-
-function parseManagedDesiredStatus(value: string): ManagedDesiredStatus {
-  if (value === "running" || value === "stopped") {
-    return value
-  }
-
-  throw new Error(`Invalid desired status: ${value}`)
-}
-
-function normalizeStringRecordInput(
-  input: Record<string, string> | null | undefined
-) {
-  const result: Record<string, string> = {}
-  for (const [key, value] of Object.entries(input ?? {})) {
-    const name = key.trim()
-    if (!name) {
-      continue
-    }
-    result[name] = value
-  }
-  return result
-}
-
-function normalizeBindingInput(input: SecretEnvBinding[] | null | undefined) {
-  return (input ?? [])
-    .map((binding) => ({
-      secretId: binding.secretId.trim(),
-      env: binding.env.trim(),
-    }))
-    .filter((binding) => binding.secretId && binding.env)
-}
-
-function summarizeManagedStacks(stacks: ManagedStack[]): ManagedStackSummary {
-  return {
-    total: stacks.length,
-    running: stacks.filter((stack) => stack.readDesiredStatus() === "running").length,
-    stopped: stacks.filter((stack) => stack.readDesiredStatus() === "stopped").length,
-    hosted: stacks.filter((stack) => Boolean(stack.readHostId())).length,
-    withSecrets: stacks.filter((stack) => stack.readSecretEnv().length > 0).length,
-    composeChars: stacks.reduce((sum, stack) => sum + stack.compose_yaml.length, 0),
-  }
-}
-
 function nextManagedStackId(name: string) {
   return `stack-${name
     .toLowerCase()
@@ -234,21 +213,6 @@ function toPersistedManagedStack(input: {
 export class ManagedStackRepository extends Repository<ManagedStack> {
   constructor(sql: SQL) {
     super(sql, new ManagedStack())
-  }
-
-  private async ensureHostExists(hostId: string | null) {
-    if (!hostId) {
-      return
-    }
-    const [row] = await this.sql<Array<{ id: string }>>`
-      SELECT id
-      FROM hosts
-      WHERE id = ${hostId}
-      LIMIT 1
-    `
-    if (!row) {
-      throw new Error(`Host not found: ${hostId}`)
-    }
   }
 
   private async recordActivity(
@@ -331,7 +295,7 @@ export class ManagedStackRepository extends Repository<ManagedStack> {
     const now = Date.now()
     const id = input.id?.trim() || nextManagedStackId(input.name.trim())
     const name = input.name.trim()
-    const hostId = normalizeHostId(input.hostId)
+    const hostId = normalizeText(input.hostId)
     const composeYaml = input.composeYaml.trim()
     const desiredStatus = input.desiredStatus ?? "running"
 
@@ -348,8 +312,8 @@ export class ManagedStackRepository extends Repository<ManagedStack> {
       name,
       hostId,
       composeYaml,
-      env: normalizeStringRecordInput(input.env),
-      secretEnv: normalizeBindingInput(input.secretEnv),
+      env: normalizeStringRecord(input.env),
+      secretEnv: normalizeSecretEnvBindings(input.secretEnv),
       desiredStatus,
       lastDeployedAt: null,
       lastDeployError: null,
@@ -357,8 +321,6 @@ export class ManagedStackRepository extends Repository<ManagedStack> {
       createdAt: now,
       updatedAt: now,
     })
-
-    await this.ensureHostExists(hostId)
 
     await this.sql`
       INSERT INTO managed_stacks ${this.sql(row)}
@@ -381,7 +343,7 @@ export class ManagedStackRepository extends Repository<ManagedStack> {
     }
 
     const name = (input.name ?? existing.name).trim()
-    const hostId = normalizeHostId(input.hostId ?? existing.readHostId())
+    const hostId = normalizeText(input.hostId ?? existing.readHostId())
     const composeYaml = (input.composeYaml ?? existing.compose_yaml).trim()
     const env = input.env ?? existing.readEnv()
     const secretEnv = input.secretEnv ?? existing.readSecretEnv()
@@ -400,16 +362,14 @@ export class ManagedStackRepository extends Repository<ManagedStack> {
       name,
       hostId,
       composeYaml,
-      env: normalizeStringRecordInput(env),
-      secretEnv: normalizeBindingInput(secretEnv),
+      env: normalizeStringRecord(env),
+      secretEnv: normalizeSecretEnvBindings(secretEnv),
       desiredStatus,
       lastDeployedAt: existing.last_deployed_at,
       lastDeployError: existing.last_deploy_error,
       lastDeployedBy: existing.readLastDeployedBy(),
       updatedAt: Date.now(),
     })
-
-    await this.ensureHostExists(hostId)
 
     await this.sql`
       UPDATE managed_stacks
@@ -447,20 +407,12 @@ export class ManagedStackRepository extends Repository<ManagedStack> {
       return false
     }
 
-    await this.sql`
-      DELETE FROM managed_stack_history
-      WHERE stack_id = ${id}
-    `
+    await this.sql.begin(async (tx) => {
+      await tx`DELETE FROM managed_stack_history WHERE stack_id = ${id}`
+      await tx`DELETE FROM stack_definitions WHERE stack_id = ${id}`
+      await tx`DELETE FROM managed_stacks WHERE id = ${id}`
+    })
 
-    await this.sql`
-      DELETE FROM stack_definitions
-      WHERE stack_id = ${id}
-    `
-
-    await this.sql`
-      DELETE FROM managed_stacks
-      WHERE id = ${id}
-    `
     await this.recordActivity(existing.readHostId(), "stack.deleted", {
       id,
       name: existing.name,
@@ -469,8 +421,32 @@ export class ManagedStackRepository extends Repository<ManagedStack> {
     return true
   }
 
-  async summary() {
-    return summarizeManagedStacks(await this.list())
+  async summary(): Promise<ManagedStackSummary> {
+    const [row] = await this.sql<[{
+      total: number
+      running: number
+      stopped: number
+      hosted: number
+      with_secrets: number
+      compose_chars: number
+    }]>`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN desired_status = 'running' THEN 1 ELSE 0 END) AS running,
+        SUM(CASE WHEN desired_status = 'stopped' THEN 1 ELSE 0 END) AS stopped,
+        SUM(CASE WHEN host_id IS NOT NULL THEN 1 ELSE 0 END) AS hosted,
+        SUM(CASE WHEN secret_env_json != '[]' THEN 1 ELSE 0 END) AS with_secrets,
+        SUM(LENGTH(compose_yaml)) AS compose_chars
+      FROM managed_stacks
+    `
+    return {
+      total: row?.total ?? 0,
+      running: row?.running ?? 0,
+      stopped: row?.stopped ?? 0,
+      hosted: row?.hosted ?? 0,
+      withSecrets: row?.with_secrets ?? 0,
+      composeChars: row?.compose_chars ?? 0,
+    }
   }
 
   async getDefinition(stackId: string) {

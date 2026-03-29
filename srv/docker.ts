@@ -111,6 +111,8 @@ export type RunnerHelloPayload = {
   hostname: string;
   platform: string;
   version: string;
+  swarmId?: string;
+  swarmRole?: "manager" | "worker";
 };
 
 export type RunnerToHostMessage =

@@ -6,16 +6,49 @@ import type {
   ContainerRunVolumeBinding,
   SecretEnvBinding,
 } from "../docker"
-import type {
-  ManagedAppInput,
-  ManagedAppSummary,
-  ManagedAppUpdateInput,
-  ManagedDesiredStatus,
-} from "./db"
-export type { ManagedDesiredStatus } from "./db"
 import { logActivity } from "./activity"
-import { Model, persistedPayload, Repository } from "./common"
-import { managedStackRepository } from "./stacks"
+import {
+  hydrateModel,
+  hydrateModels,
+  Model,
+  normalizeSecretEnvBindings,
+  normalizeStringRecord,
+  normalizeText,
+  parseManagedDesiredStatus,
+  persistedPayload,
+  Repository,
+  type ManagedDesiredStatus,
+} from "./common"
+export type { ManagedDesiredStatus } from "./common"
+
+export type ManagedAppSummary = {
+  total: number
+  running: number
+  stopped: number
+  hosted: number
+  withSecrets: number
+  withVolumes: number
+  withNetwork: number
+}
+
+export type ManagedAppInput = {
+  id?: string
+  name: string
+  hostId?: string | null
+  image: string
+  command?: string[] | null
+  env?: Record<string, string> | null
+  secretEnv?: SecretEnvBinding[] | null
+  ports?: ContainerRunPortBinding[] | null
+  volumes?: ContainerRunVolumeBinding[] | null
+  labels?: Record<string, string> | null
+  stackId?: string | null
+  network?: string | null
+  restart?: string | null
+  desiredStatus?: ManagedDesiredStatus
+}
+
+export type ManagedAppUpdateInput = Partial<ManagedAppInput>
 
 export class ManagedApp extends Model {
   id: string
@@ -156,42 +189,6 @@ export class ManagedApp extends Model {
   }
 }
 
-function normalizeText(value?: string | null) {
-  const normalized = value?.trim()
-  return normalized ? normalized : null
-}
-
-function parseManagedDesiredStatus(value: string): ManagedDesiredStatus {
-  if (value === "running" || value === "stopped") {
-    return value
-  }
-
-  throw new Error(`Invalid desired status: ${value}`)
-}
-
-function normalizeStringRecordInput(
-  input: Record<string, string> | null | undefined
-) {
-  const result: Record<string, string> = {}
-  for (const [key, value] of Object.entries(input ?? {})) {
-    const name = key.trim()
-    if (!name) {
-      continue
-    }
-    result[name] = value
-  }
-  return result
-}
-
-function normalizeBindingInput(input: SecretEnvBinding[] | null | undefined) {
-  return (input ?? [])
-    .map((binding) => ({
-      secretId: binding.secretId.trim(),
-      env: binding.env.trim(),
-    }))
-    .filter((binding) => binding.secretId && binding.env)
-}
-
 function normalizePortBindings(
   input: ContainerRunPortBinding[] | null | undefined
 ) {
@@ -214,18 +211,6 @@ function normalizeVolumeBindings(
       mode: binding.mode,
     }))
     .filter((binding) => binding.source && binding.target)
-}
-
-function summarizeManagedApps(apps: ManagedApp[]): ManagedAppSummary {
-  return {
-    total: apps.length,
-    running: apps.filter((app) => app.readDesiredStatus() === "running").length,
-    stopped: apps.filter((app) => app.readDesiredStatus() === "stopped").length,
-    hosted: apps.filter((app) => Boolean(app.readHostId())).length,
-    withSecrets: apps.filter((app) => app.readSecretEnv().length > 0).length,
-    withVolumes: apps.filter((app) => app.readVolumes().length > 0).length,
-    withNetwork: apps.filter((app) => Boolean(app.readNetwork())).length,
-  }
 }
 
 export function nextManagedAppId(name: string) {
@@ -284,42 +269,6 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
     super(sql, new ManagedApp())
   }
 
-  private hydrate(row: ManagedApp | null) {
-    if (!row) {
-      return null
-    }
-
-    return Object.assign(new ManagedApp(), row)
-  }
-
-  private async ensureHostExists(hostId: string | null) {
-    if (!hostId) {
-      return
-    }
-
-    const [row] = await this.sql<Array<{ id: string }>>`
-      SELECT id
-      FROM hosts
-      WHERE id = ${hostId}
-      LIMIT 1
-    `
-
-    if (!row) {
-      throw new Error(`Host not found: ${hostId}`)
-    }
-  }
-
-  private async ensureStackExists(stackId: string | null) {
-    if (!stackId) {
-      return
-    }
-
-    const stack = await managedStackRepository.get(stackId)
-    if (!stack) {
-      throw new Error(`Stack not found: ${stackId}`)
-    }
-  }
-
   private async recordActivity(
     hostId: string | null,
     eventType: string,
@@ -347,7 +296,7 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
         name: app.name.trim(),
         image: app.image.trim(),
         hostId: normalizeText(app.hostId ?? input.hostId),
-        labels: normalizeStringRecordInput(app.labels),
+        labels: normalizeStringRecord(app.labels),
         running: app.running,
       }))
       .filter((app) => app.name && app.image)
@@ -355,8 +304,6 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
     if (observedApps.length === 0) {
       return await this.listByStack(input.stackId)
     }
-
-    await this.ensureStackExists(input.stackId)
 
     const existing = await this.listByStack(input.stackId)
     const existingByName = new Map(existing.map((app) => [app.name, app] as const))
@@ -437,9 +384,7 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       FROM managed_apps
       ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
     `
-    return rows
-      .map((row) => this.hydrate(row))
-      .filter((row): row is ManagedApp => Boolean(row))
+    return hydrateModels(this.model, rows)
   }
 
   async listBySilos(siloIds: string[]) {
@@ -454,9 +399,7 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       WHERE silo_id IN ${this.sql(normalized)}
       ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
     `
-    return rows
-      .map((row) => this.hydrate(row))
-      .filter((row): row is ManagedApp => Boolean(row))
+    return hydrateModels(this.model, rows)
   }
 
   async listByStack(stackId: string) {
@@ -466,9 +409,7 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       WHERE stack_id = ${stackId}
       ORDER BY CASE desired_status WHEN 'running' THEN 0 ELSE 1 END, name, id
     `
-    return rows
-      .map((row) => this.hydrate(row))
-      .filter((row): row is ManagedApp => Boolean(row))
+    return hydrateModels(this.model, rows)
   }
 
   async get(id: string) {
@@ -478,7 +419,7 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       WHERE id = ${id}
       LIMIT 1
     `
-    return this.hydrate(row ?? null)
+    return hydrateModel(this.model, row ?? null)
   }
 
   async create(input: ManagedAppInput) {
@@ -496,11 +437,11 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       stackId,
       image,
       command: (input.command ?? []).map((item) => item.trim()).filter(Boolean),
-      env: normalizeStringRecordInput(input.env),
-      secretEnv: normalizeBindingInput(input.secretEnv),
+      env: normalizeStringRecord(input.env),
+      secretEnv: normalizeSecretEnvBindings(input.secretEnv),
       ports: normalizePortBindings(input.ports),
       volumes: normalizeVolumeBindings(input.volumes),
-      labels: normalizeStringRecordInput(input.labels),
+      labels: normalizeStringRecord(input.labels),
       network: input.network?.trim() || null,
       restart: input.restart?.trim() || null,
       desiredStatus,
@@ -511,14 +452,11 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       updatedAt: now,
     })
 
-    await this.ensureHostExists(hostId)
-    await this.ensureStackExists(stackId)
-
     await this.sql`
       INSERT INTO managed_apps ${this.sql(row)}
     `
 
-      await this.recordActivity(hostId, "app.created", {
+    await this.recordActivity(hostId, "app.created", {
       id,
       name,
       hostId,
@@ -562,11 +500,11 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       stackId,
       image,
       command: command.map((item) => item.trim()).filter(Boolean),
-      env: normalizeStringRecordInput(env),
-      secretEnv: normalizeBindingInput(secretEnv),
+      env: normalizeStringRecord(env),
+      secretEnv: normalizeSecretEnvBindings(secretEnv),
       ports: normalizePortBindings(ports),
       volumes: normalizeVolumeBindings(volumes),
-      labels: normalizeStringRecordInput(labels),
+      labels: normalizeStringRecord(labels),
       network,
       restart,
       desiredStatus,
@@ -575,9 +513,6 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
       lastDeployedBy: existing.readLastDeployedBy(),
       updatedAt: Date.now(),
     })
-
-    await this.ensureHostExists(hostId)
-    await this.ensureStackExists(stackId)
 
     await this.sql`
       UPDATE managed_apps
@@ -638,7 +573,34 @@ export class ManagedAppRepository extends Repository<ManagedApp> {
   }
 
   async summary() {
-    return summarizeManagedApps(await this.list())
+    const [row] = await this.sql<[{
+      total: number
+      running: number
+      stopped: number
+      hosted: number
+      with_secrets: number
+      with_volumes: number
+      with_network: number
+    }]>`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN desired_status = 'running' THEN 1 ELSE 0 END) AS running,
+        SUM(CASE WHEN desired_status = 'stopped' THEN 1 ELSE 0 END) AS stopped,
+        SUM(CASE WHEN host_id IS NOT NULL THEN 1 ELSE 0 END) AS hosted,
+        SUM(CASE WHEN secret_env_json != '[]' THEN 1 ELSE 0 END) AS with_secrets,
+        SUM(CASE WHEN volumes_json != '[]' THEN 1 ELSE 0 END) AS with_volumes,
+        SUM(CASE WHEN network IS NOT NULL THEN 1 ELSE 0 END) AS with_network
+      FROM managed_apps
+    `
+    return {
+      total: row?.total ?? 0,
+      running: row?.running ?? 0,
+      stopped: row?.stopped ?? 0,
+      hosted: row?.hosted ?? 0,
+      withSecrets: row?.with_secrets ?? 0,
+      withVolumes: row?.with_volumes ?? 0,
+      withNetwork: row?.with_network ?? 0,
+    }
   }
 
   async markDeployment(

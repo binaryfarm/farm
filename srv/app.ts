@@ -113,6 +113,8 @@ const hostRuntime = new Map<string, HostRuntimeState>(
     {
       hostId: runner.hostId,
       runnerId: runner.id,
+      swarmId: null,
+      swarmRole: null,
       hostname: runner.hostname,
       platform: runner.platform,
       version: runner.version,
@@ -169,6 +171,8 @@ async function refreshLocalRuntimeState() {
       hostRuntime.set(localHostId, {
         hostId: localHostId,
         runnerId: null,
+        swarmId: current?.swarmId ?? null,
+        swarmRole: current?.swarmRole ?? null,
         hostname: snapshot.hostname,
         platform: snapshot.platform,
         version: snapshot.version,

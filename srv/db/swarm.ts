@@ -127,6 +127,24 @@ export class SwarmRepository extends Repository<Swarm> {
     return hydrateModel(this.model, row ?? null)
   }
 
+  async findByDockerSwarmId(dockerSwarmId: string) {
+    const [row] = await this.sql<Swarm[]>`
+      SELECT
+        id,
+        manager_host_id,
+        swarm_id,
+        advertise_addr,
+        worker_token,
+        manager_token,
+        created_at,
+        updated_at
+      FROM swarms
+      WHERE swarm_id = ${dockerSwarmId}
+      LIMIT 1
+    `
+    return hydrateModel(this.model, row ?? null)
+  }
+
   async create(input: SwarmInput) {
     const managerHostId = input.managerHostId.trim()
     if (!managerHostId) {

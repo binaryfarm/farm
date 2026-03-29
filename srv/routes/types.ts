@@ -7,6 +7,8 @@ export type SocketData =
     kind: "runner"
     hostId?: string
     runnerId?: string
+    swarmId?: string
+    swarmRole?: "manager" | "worker"
     authenticated?: boolean
   }
   | { kind: "dashboard" }

@@ -1,16 +1,10 @@
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { SQL as BunSQL } from "bun"
-import { Database } from "bun:sqlite"
 import { initializeActivityLog, logActivity } from "./activity"
 import { initializeAppRepositories } from "./apps"
 import { initializeHostRepositories } from "./hosts"
 import { initializeOrgRepositories } from "./orgs"
-import type {
-  ContainerRunPortBinding,
-  ContainerRunVolumeBinding,
-  SecretEnvBinding,
-} from "../docker"
 import { initializeModelRepositories } from "./models"
 import { initializeRegistryRepositories } from "./registry"
 import { initializeSecretRepositories } from "./secrets"
@@ -35,66 +29,14 @@ import {
   toBase64Url,
 } from "../crypto"
 
-export type ManagedDesiredStatus = "running" | "stopped"
-
-export type ManagedAppSummary = {
-  total: number
-  running: number
-  stopped: number
-  hosted: number
-  withSecrets: number
-  withVolumes: number
-  withNetwork: number
-}
-
-export type ManagedStackSummary = {
-  total: number
-  running: number
-  stopped: number
-  hosted: number
-  withSecrets: number
-  composeChars: number
-}
-
-export type ManagedAppInput = {
-  id?: string
-  name: string
-  hostId?: string | null
-  image: string
-  command?: string[] | null
-  env?: Record<string, string> | null
-  secretEnv?: SecretEnvBinding[] | null
-  ports?: ContainerRunPortBinding[] | null
-  volumes?: ContainerRunVolumeBinding[] | null
-  labels?: Record<string, string> | null
-  stackId?: string | null
-  network?: string | null
-  restart?: string | null
-  desiredStatus?: ManagedDesiredStatus
-}
-
-export type ManagedStackInput = {
-  id?: string
-  name: string
-  hostId?: string | null
-  composeYaml: string
-  env?: Record<string, string> | null
-  secretEnv?: SecretEnvBinding[] | null
-  desiredStatus?: ManagedDesiredStatus
-}
-
-export type ManagedAppUpdateInput = Partial<ManagedAppInput>
-export type ManagedStackUpdateInput = Partial<ManagedStackInput>
-
 const dbPath =
   process.env.BINARY_FARM_DB_PATH ||
   join(process.cwd(), "data", "binary-farm.sqlite")
 mkdirSync(dirname(dbPath), { recursive: true })
 
-export const db = new Database(dbPath)
-export const dbSql = new BunSQL({ adapter: "sqlite", filename: dbPath })
-db.run("PRAGMA journal_mode = WAL")
-db.exec(readFileSync(join(import.meta.dir, "..", "init.sql"), "utf8"))
+const dbSql = new BunSQL({ adapter: "sqlite", filename: dbPath })
+await dbSql.unsafe("PRAGMA journal_mode = WAL")
+await dbSql.file(join(import.meta.dir, "..", "init.sql"))
 
 const migrations = [
   "ALTER TABLE agents ADD COLUMN host_id TEXT",
@@ -154,36 +96,25 @@ const migrations = [
 ]
 
 for (const sql of migrations) {
-  try { db.run(sql) } catch { /* column already exists or not supported */ }
+  try { await dbSql.unsafe(sql) } catch { /* already applied */ }
 }
 
-const controlPlaneKeyStmt = db.query<{ value: string }, [string]>(`
-  SELECT value
-  FROM control_plane_state
-  WHERE key = ?
-  LIMIT 1
-`)
-
-const insertControlPlaneKeyStmt = db.query(`
-  INSERT INTO control_plane_state (key, value, created_at, updated_at)
-  VALUES (?, ?, ?, ?)
-  ON CONFLICT(key) DO UPDATE SET
-    value = excluded.value,
-    updated_at = excluded.updated_at
-`)
-
-const existingControlPlaneKey = controlPlaneKeyStmt.get("control_plane_key")?.value
+const [existing] = await dbSql<{ value: string }[]>`
+  SELECT value FROM control_plane_state WHERE key = 'control_plane_key' LIMIT 1
+`
+const existingControlPlaneKey = existing?.value ?? null
 const bootstrappedControlPlaneKey =
   existingControlPlaneKey || toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
 
 if (!existingControlPlaneKey) {
   const now = Date.now()
-  insertControlPlaneKeyStmt.run(
-    "control_plane_key",
-    bootstrappedControlPlaneKey,
-    now,
-    now
-  )
+  await dbSql`
+    INSERT INTO control_plane_state (key, value, created_at, updated_at)
+    VALUES ('control_plane_key', ${bootstrappedControlPlaneKey}, ${now}, ${now})
+    ON CONFLICT(key) DO UPDATE SET
+      value = excluded.value,
+      updated_at = excluded.updated_at
+  `
 }
 
 initializeControlPlaneKey(bootstrappedControlPlaneKey)

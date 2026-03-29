@@ -175,6 +175,8 @@ export function registerHostsRoutes(app: RouteMap, ctx: AppContext) {
           ctx.hostRuntime.set(request.params.id, {
             hostId: request.params.id,
             runnerId: persisted.id,
+            swarmId: previous?.swarmId ?? null,
+            swarmRole: previous?.swarmRole ?? null,
             hostname: persisted.hostname,
             platform: persisted.platform,
             version: persisted.version,
