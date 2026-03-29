@@ -9,7 +9,7 @@ import { logActivity } from "./activity"
 import { hostRepository } from "./hosts"
 import { managedAppRepository } from "./apps"
 import { managedStackRepository } from "./stacks"
-import { Model, Repository } from "./common"
+import { Model, persistedPayload, Repository } from "./common"
 
 export type ManagedModelRow = {
   id: string
@@ -136,6 +136,32 @@ function parseManagedModel(row: ManagedModelRow): PersistedManagedModel {
   }
 }
 
+function toManagedModelRow(input: {
+  id: string
+  name: string
+  provider: string | null
+  endpoint: string | null
+  hostId: string | null
+  appId: string | null
+  stackId: string | null
+  source: string | null
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    name: input.name,
+    provider: input.provider,
+    endpoint: input.endpoint,
+    host_id: input.hostId,
+    app_id: input.appId,
+    stack_id: input.stackId,
+    source: input.source,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
 export class ManagedModelRepository extends Repository<ManagedModel> {
   constructor(sql: SQL) {
     super(sql, new ManagedModel())
@@ -204,14 +230,25 @@ export class ManagedModelRepository extends Repository<ManagedModel> {
     const appId = normalizeHostId(input.appId)
     const stackId = normalizeHostId(input.stackId)
     const source = normalizeManagedModelText(input.source)
+    const row = toManagedModelRow({
+      id,
+      name,
+      provider,
+      endpoint,
+      hostId,
+      appId,
+      stackId,
+      source,
+      createdAt: now,
+      updatedAt: now,
+    })
 
     await ensureHostExists(hostId)
     await ensureManagedAppExists(appId)
     await ensureManagedStackExists(stackId)
 
     await this.sql`
-      INSERT INTO managed_models (id, name, provider, endpoint, host_id, app_id, stack_id, source, created_at, updated_at)
-      VALUES (${id}, ${name}, ${provider}, ${endpoint}, ${hostId}, ${appId}, ${stackId}, ${source}, ${now}, ${now})
+      INSERT INTO managed_models ${this.sql(row)}
     `
 
     await this.recordActivity(
@@ -245,6 +282,17 @@ export class ManagedModelRepository extends Repository<ManagedModel> {
       input.source === undefined
         ? existing.source
         : normalizeManagedModelText(input.source)
+    const row = toManagedModelRow({
+      id,
+      name,
+      provider,
+      endpoint,
+      hostId,
+      appId,
+      stackId,
+      source,
+      updatedAt: Date.now(),
+    })
 
     await ensureHostExists(hostId)
     await ensureManagedAppExists(appId)
@@ -252,14 +300,19 @@ export class ManagedModelRepository extends Repository<ManagedModel> {
 
     await this.sql`
       UPDATE managed_models
-      SET name = ${name},
-          provider = ${provider},
-          endpoint = ${endpoint},
-          host_id = ${hostId},
-          app_id = ${appId},
-          stack_id = ${stackId},
-          source = ${source},
-          updated_at = ${Date.now()}
+      SET ${this.sql(
+        persistedPayload.pick(
+          row,
+          "name",
+          "provider",
+          "endpoint",
+          "host_id",
+          "app_id",
+          "stack_id",
+          "source",
+          "updated_at"
+        )
+      )}
       WHERE id = ${id}
     `
 

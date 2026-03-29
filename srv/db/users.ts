@@ -1,6 +1,6 @@
 import type { SQL } from "bun"
 
-import { Model, Repository } from "./common"
+import { Model, persistedPayload, Repository } from "./common"
 
 export type OperatorRole = "admin" | "operator"
 
@@ -145,6 +145,54 @@ function mapOperatorListItem(row: OperatorListRow): OperatorListItem {
   }
 }
 
+function toOperatorRow(input: {
+  id: string
+  username: string
+  email: string | null
+  orgId: string | null
+  passwordHash: string
+  role: OperatorRole
+  localAuthEnabled: boolean
+  mustChangePassword: boolean
+  oidcSubject: string | null
+  createdAt?: number
+  updatedAt: number
+  lastLoginAt: number | null
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    username: input.username,
+    email: input.email,
+    org_id: input.orgId,
+    password_hash: input.passwordHash,
+    role: input.role,
+    local_auth_enabled: input.localAuthEnabled ? 1 : 0,
+    must_change_password: input.mustChangePassword ? 1 : 0,
+    oidc_subject: input.oidcSubject,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+    last_login_at: input.lastLoginAt,
+  })
+}
+
+function toSessionRow(input: {
+  id: string
+  userId: string
+  tokenHash: string
+  createdAt: number
+  expiresAt: number
+  lastSeenAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    user_id: input.userId,
+    token_hash: input.tokenHash,
+    created_at: input.createdAt,
+    expires_at: input.expiresAt,
+    last_seen_at: input.lastSeenAt,
+  })
+}
+
 export class OperatorRepository extends Repository<OperatorModel> {
   constructor(sql: SQL) {
     super(sql, new OperatorModel())
@@ -252,35 +300,22 @@ export class OperatorRepository extends Repository<OperatorModel> {
     oidcSubject?: string | null
     now: number
   }) {
+    const row = toOperatorRow({
+      id: input.id,
+      username: input.username.trim(),
+      email: normalizeOperatorEmail(input.email),
+      orgId: input.orgId?.trim() || null,
+      passwordHash: input.passwordHash,
+      role: normalizeOperatorRole(input.role),
+      localAuthEnabled: input.localAuthEnabled !== false,
+      mustChangePassword: Boolean(input.mustChangePassword),
+      oidcSubject: input.oidcSubject?.trim() || null,
+      createdAt: input.now,
+      updatedAt: input.now,
+      lastLoginAt: null,
+    })
     await this.sql`
-      INSERT INTO operator_users (
-        id,
-        username,
-        email,
-        org_id,
-        password_hash,
-        role,
-        local_auth_enabled,
-        must_change_password,
-        oidc_subject,
-        created_at,
-        updated_at,
-        last_login_at
-      )
-      VALUES (
-        ${input.id},
-        ${input.username.trim()},
-        ${normalizeOperatorEmail(input.email)},
-        ${input.orgId?.trim() || null},
-        ${input.passwordHash},
-        ${normalizeOperatorRole(input.role)},
-        ${input.localAuthEnabled === false ? 0 : 1},
-        ${input.mustChangePassword ? 1 : 0},
-        ${input.oidcSubject?.trim() || null},
-        ${input.now},
-        ${input.now},
-        NULL
-      )
+      INSERT INTO operator_users ${this.sql(row)}
     `
     return await this.get(input.id)
   }
@@ -291,11 +326,29 @@ export class OperatorRepository extends Repository<OperatorModel> {
     mustChangePassword: boolean,
     now: number
   ) {
+    const row = toOperatorRow({
+      id,
+      username: "",
+      email: null,
+      orgId: null,
+      passwordHash,
+      role: "operator",
+      localAuthEnabled: true,
+      mustChangePassword,
+      oidcSubject: null,
+      updatedAt: now,
+      lastLoginAt: null,
+    })
     await this.sql`
       UPDATE operator_users
-      SET password_hash = ${passwordHash},
-          must_change_password = ${mustChangePassword ? 1 : 0},
-          updated_at = ${now}
+      SET ${this.sql(
+        persistedPayload.pick(
+          row,
+          "password_hash",
+          "must_change_password",
+          "updated_at"
+        )
+      )}
       WHERE id = ${id}
     `
     return await this.get(id)
@@ -304,17 +357,30 @@ export class OperatorRepository extends Repository<OperatorModel> {
   async updateLastLogin(id: string, now: number) {
     await this.sql`
       UPDATE operator_users
-      SET last_login_at = ${now},
-          updated_at = ${now}
+      SET ${this.sql({ last_login_at: now, updated_at: now })}
       WHERE id = ${id}
     `
   }
 
   async updateOidcSubject(id: string, oidcSubject: string | null, now: number) {
+    const row = toOperatorRow({
+      id,
+      username: "",
+      email: null,
+      orgId: null,
+      passwordHash: "",
+      role: "operator",
+      localAuthEnabled: true,
+      mustChangePassword: false,
+      oidcSubject: oidcSubject?.trim() || null,
+      updatedAt: now,
+      lastLoginAt: null,
+    })
     await this.sql`
       UPDATE operator_users
-      SET oidc_subject = ${oidcSubject?.trim() || null},
-          updated_at = ${now}
+      SET ${this.sql(
+        persistedPayload.pick(row, "oidc_subject", "updated_at")
+      )}
       WHERE id = ${id}
     `
     return await this.get(id)
@@ -353,16 +419,16 @@ export class SessionRepository extends Repository<SessionModel> {
     now: number
     expiresAt: number
   }) {
+    const row = toSessionRow({
+      id: input.id,
+      userId: input.userId,
+      tokenHash: input.tokenHash,
+      createdAt: input.now,
+      expiresAt: input.expiresAt,
+      lastSeenAt: input.now,
+    })
     await this.sql`
-      INSERT INTO operator_sessions (id, user_id, token_hash, created_at, expires_at, last_seen_at)
-      VALUES (
-        ${input.id},
-        ${input.userId},
-        ${input.tokenHash},
-        ${input.now},
-        ${input.expiresAt},
-        ${input.now}
-      )
+      INSERT INTO operator_sessions ${this.sql(row)}
     `
   }
 
@@ -390,8 +456,7 @@ export class SessionRepository extends Repository<SessionModel> {
   async touch(id: string, now: number, expiresAt: number) {
     await this.sql`
       UPDATE operator_sessions
-      SET last_seen_at = ${now},
-          expires_at = ${expiresAt}
+      SET ${this.sql({ last_seen_at: now, expires_at: expiresAt })}
       WHERE id = ${id}
     `
   }

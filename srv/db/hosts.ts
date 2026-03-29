@@ -3,7 +3,7 @@ import type { SQL } from "bun"
 import type { RuntimeInventory, TelemetrySnapshot } from "../docker"
 import { decryptValue, encryptValue } from "../crypto"
 import { logActivity } from "./activity"
-import { Model, Repository } from "./common"
+import { Model, persistedPayload, Repository } from "./common"
 
 export type HostRow = {
   id: string
@@ -111,6 +111,52 @@ function mapRunner(row: RunnerRow) {
   }
 }
 
+function toHostRow(input: {
+  id: string
+  name: string
+  ip: string
+  sshKey: string | null
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    name: input.name,
+    ip: input.ip,
+    ssh_key_encrypted: input.sshKey ? encryptValue(input.sshKey) : null,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
+function toRunnerRow(input: {
+  id: string
+  hostId: string
+  hostname: string
+  platform: string
+  version: string
+  tokenHash?: string
+  enrolledAt?: number
+  connectedAt: number | null
+  lastSeenAt: number | null
+  telemetry: TelemetrySnapshot | null
+  inventory: RuntimeInventory | null
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    host_id: input.hostId,
+    hostname: input.hostname,
+    platform: input.platform,
+    version: input.version,
+    token_hash: input.tokenHash,
+    enrolled_at: input.enrolledAt,
+    connected_at: input.connectedAt,
+    last_seen_at: input.lastSeenAt,
+    telemetry_json: input.telemetry ? JSON.stringify(input.telemetry) : null,
+    inventory_json: input.inventory ? JSON.stringify(input.inventory) : null,
+  })
+}
+
 export class HostRepository extends Repository<HostModel> {
   constructor(sql: SQL) {
     super(sql, new HostModel())
@@ -188,16 +234,16 @@ export class HostRepository extends Repository<HostModel> {
     const id = input.id?.trim() || crypto.randomUUID()
     const name = input.name.trim()
     const ip = input.ip.trim()
+    const row = toHostRow({
+      id,
+      name,
+      ip,
+      sshKey: input.sshKey ?? null,
+      createdAt: now,
+      updatedAt: now,
+    })
     await this.sql`
-      INSERT INTO hosts (id, name, ip, ssh_key_encrypted, created_at, updated_at)
-      VALUES (
-        ${id},
-        ${name},
-        ${ip},
-        ${input.sshKey ? encryptValue(input.sshKey) : null},
-        ${now},
-        ${now}
-      )
+      INSERT INTO hosts ${this.sql(row)}
     `
     await this.recordActivity("host.created", { id, name, ip }, id)
     return await this.get(id)
@@ -221,12 +267,18 @@ export class HostRepository extends Repository<HostModel> {
     const sshKey = input.sshKey === undefined ? existing.sshKey : input.sshKey
     const name = input.name.trim()
     const ip = input.ip.trim()
+    const row = toHostRow({
+      id,
+      name,
+      ip,
+      sshKey: sshKey ?? null,
+      updatedAt: Date.now(),
+    })
     await this.sql`
       UPDATE hosts
-      SET name = ${name},
-          ip = ${ip},
-          ssh_key_encrypted = ${sshKey ? encryptValue(sshKey) : null},
-          updated_at = ${Date.now()}
+      SET ${this.sql(
+        persistedPayload.pick(row, "name", "ip", "ssh_key_encrypted", "updated_at")
+      )}
       WHERE id = ${id}
     `
     await this.recordActivity("host.updated", { id, name, ip }, id)
@@ -308,9 +360,21 @@ export class RunnerRepository extends Repository<RunnerModel> {
     tokenHash: string
   }) {
     const now = Date.now()
+    const row = toRunnerRow({
+      id: input.id,
+      hostId: input.hostId,
+      hostname: input.hostname,
+      platform: "",
+      version: "",
+      tokenHash: input.tokenHash,
+      enrolledAt: now,
+      connectedAt: null,
+      lastSeenAt: null,
+      telemetry: null,
+      inventory: null,
+    })
     await this.sql`
-      INSERT INTO runners (id, host_id, hostname, platform, version, token_hash, enrolled_at, connected_at, last_seen_at, telemetry_json, inventory_json)
-      VALUES (${input.id}, ${input.hostId}, ${input.hostname}, '', '', ${input.tokenHash}, ${now}, NULL, NULL, NULL, NULL)
+      INSERT INTO runners ${this.sql(row)}
       ON CONFLICT(host_id) DO UPDATE SET
         id = excluded.id,
         hostname = excluded.hostname,
@@ -334,13 +398,29 @@ export class RunnerRepository extends Repository<RunnerModel> {
     version: string
   }) {
     const now = Date.now()
+    const row = toRunnerRow({
+      id: input.id,
+      hostId: input.hostId,
+      hostname: input.hostname,
+      platform: input.platform,
+      version: input.version,
+      connectedAt: now,
+      lastSeenAt: now,
+      telemetry: null,
+      inventory: null,
+    })
     await this.sql`
       UPDATE runners
-      SET hostname = ${input.hostname},
-          platform = ${input.platform},
-          version = ${input.version},
-          connected_at = ${now},
-          last_seen_at = ${now}
+      SET ${this.sql(
+        persistedPayload.pick(
+          row,
+          "hostname",
+          "platform",
+          "version",
+          "connected_at",
+          "last_seen_at"
+        )
+      )}
       WHERE host_id = ${input.hostId}
     `
     await this.recordActivity("runner.connected", input, input.hostId, input.id)
@@ -351,7 +431,7 @@ export class RunnerRepository extends Repository<RunnerModel> {
     const now = Date.now()
     await this.sql`
       UPDATE runners
-      SET last_seen_at = ${now}
+      SET ${this.sql({ last_seen_at: now })}
       WHERE host_id = ${hostId}
     `
     await this.recordActivity(eventType, null, hostId, runnerId)
@@ -361,8 +441,10 @@ export class RunnerRepository extends Repository<RunnerModel> {
   async updateTelemetry(hostId: string, runnerId: string, telemetry: TelemetrySnapshot) {
     await this.sql`
       UPDATE runners
-      SET last_seen_at = ${Date.now()},
-          telemetry_json = ${JSON.stringify(telemetry)}
+      SET ${this.sql({
+        last_seen_at: Date.now(),
+        telemetry_json: JSON.stringify(telemetry),
+      })}
       WHERE host_id = ${hostId}
     `
     await this.recordActivity("runner.telemetry", null, hostId, runnerId)
@@ -372,8 +454,10 @@ export class RunnerRepository extends Repository<RunnerModel> {
   async updateInventory(hostId: string, runnerId: string, inventory: RuntimeInventory) {
     await this.sql`
       UPDATE runners
-      SET last_seen_at = ${Date.now()},
-          inventory_json = ${JSON.stringify(inventory)}
+      SET ${this.sql({
+        last_seen_at: Date.now(),
+        inventory_json: JSON.stringify(inventory),
+      })}
       WHERE host_id = ${hostId}
     `
     await this.recordActivity("runner.inventory", null, hostId, runnerId)

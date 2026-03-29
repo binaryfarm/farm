@@ -2343,15 +2343,19 @@ export async function loadStacksPageData(
   }
 
   const stacks = stacksResponse.stacks
-    .filter(
-      (stack) =>
+    .filter((stack) => {
+      const composeYaml = typeof stack.composeYaml === "string" ? stack.composeYaml : ""
+      return (
         !isManagementName(stack.name) &&
-        !stack.composeYaml.includes("binary-farm.plane: \"management\"") &&
-        !stack.composeYaml.includes("binary-farm.plane: management") &&
-        !stack.composeYaml.includes("binary-farm.system: \"true\"") &&
-        !stack.composeYaml.includes("binary-farm.system: true")
-    )
+        !composeYaml.includes("binary-farm.plane: \"management\"") &&
+        !composeYaml.includes("binary-farm.plane: management") &&
+        !composeYaml.includes("binary-farm.system: \"true\"") &&
+        !composeYaml.includes("binary-farm.system: true")
+      )
+    })
     .map((stack) => {
+      const composeYaml = typeof stack.composeYaml === "string" ? stack.composeYaml : ""
+      const secretEnv = Array.isArray(stack.secretEnv) ? stack.secretEnv : []
       const runtimeMatches = runtimeContainers.filter((container) => {
         const namespace =
           container.labels["com.docker.compose.project"] ||
@@ -2366,8 +2370,8 @@ export async function loadStacksPageData(
         siloId: stack.siloId,
         hostName: stack.host?.name || stack.hostId || "unassigned",
         desiredStatus: stack.desiredStatus,
-        serviceCount: countComposeServices(stack.composeYaml),
-        secretCount: stack.secretEnv.length,
+        serviceCount: countComposeServices(composeYaml),
+        secretCount: secretEnv.length,
         runtimeStatus:
           runtimeMatches.length > 0
             ? `${runtimeMatches.length} containers observed`
@@ -2382,8 +2386,8 @@ export async function loadStacksPageData(
         lastDeployedBy: stack.lastDeployedBy ?? null,
         lastDeployError: stack.lastDeployError,
         updatedText: formatRelativeTime(stack.updatedAt),
-        composeYaml: stack.composeYaml,
-        composePreview: stack.composeYaml.split("\n").slice(0, 8).join("\n"),
+        composeYaml,
+        composePreview: composeYaml.split("\n").slice(0, 8).join("\n"),
         apps: (appsByStackId.get(stack.id) ?? []).sort((a, b) =>
           a.name.localeCompare(b.name)
         ),

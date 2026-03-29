@@ -1,6 +1,6 @@
 import type { SQL } from "bun"
 
-import { Model, Repository } from "./common"
+import { Model, persistedPayload, Repository } from "./common"
 
 export type OrgRow = {
   id: string
@@ -112,6 +112,58 @@ function nextTeamId(name: string) {
     .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
 }
 
+function toOrgRow(input: {
+  id: string
+  name: string
+  slug: string
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    name: input.name,
+    slug: input.slug,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
+function toTeamRow(input: {
+  id: string
+  orgId: string
+  name: string
+  slug: string
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    org_id: input.orgId,
+    name: input.name,
+    slug: input.slug,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
+function toSiloRow(input: {
+  id: string
+  orgId: string
+  name: string
+  slug: string
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    org_id: input.orgId,
+    name: input.name,
+    slug: input.slug,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
 export class OrgRepository extends Repository<OrgModel> {
   constructor(sql: SQL) {
     super(sql, new OrgModel())
@@ -140,9 +192,15 @@ export class OrgRepository extends Repository<OrgModel> {
     const name = input.name.trim()
     const slug = input.slug.trim()
     const id = nextOrgId(name)
+    const row = toOrgRow({
+      id,
+      name,
+      slug,
+      createdAt: now,
+      updatedAt: now,
+    })
     await this.sql`
-      INSERT INTO orgs (id, name, slug, created_at, updated_at)
-      VALUES (${id}, ${name}, ${slug}, ${now}, ${now})
+      INSERT INTO orgs ${this.sql(row)}
     `
     return await this.get(id)
   }
@@ -206,9 +264,16 @@ export class TeamRepository extends Repository<TeamModel> {
     const name = input.name.trim()
     const slug = input.slug.trim()
     const id = nextTeamId(name)
+    const row = toTeamRow({
+      id,
+      orgId: input.orgId,
+      name,
+      slug,
+      createdAt: now,
+      updatedAt: now,
+    })
     await this.sql`
-      INSERT INTO teams (id, org_id, name, slug, created_at, updated_at)
-      VALUES (${id}, ${input.orgId}, ${name}, ${slug}, ${now}, ${now})
+      INSERT INTO teams ${this.sql(row)}
     `
     return await this.get(id)
   }
@@ -327,9 +392,16 @@ export class SiloRepository extends Repository<SiloModel> {
     const name = input.name.trim()
     const slug = input.slug.trim()
     const id = nextSiloId(name)
+    const row = toSiloRow({
+      id,
+      orgId: input.orgId,
+      name,
+      slug,
+      createdAt: now,
+      updatedAt: now,
+    })
     await this.sql`
-      INSERT INTO silos (id, org_id, name, slug, created_at, updated_at)
-      VALUES (${id}, ${input.orgId}, ${name}, ${slug}, ${now}, ${now})
+      INSERT INTO silos ${this.sql(row)}
     `
     return await this.get(id)
   }

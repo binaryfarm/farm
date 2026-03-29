@@ -2,7 +2,7 @@ import type { SQL } from "bun"
 
 import { decryptValue, encryptValue } from "../crypto"
 import { logActivity } from "./activity"
-import { Model as BaseModel, Repository } from "./common"
+import { Model as BaseModel, persistedPayload, Repository } from "./common"
 
 export type SecretRow = {
   id: string
@@ -36,6 +36,22 @@ function mapSecret(row: SecretRow) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
+}
+
+function toSecretRow(input: {
+  id: string
+  name: string
+  value: string
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    name: input.name,
+    value_encrypted: encryptValue(input.value),
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
 }
 
 export class SecretRepository extends Repository<SecretModel> {
@@ -81,9 +97,15 @@ export class SecretRepository extends Repository<SecretModel> {
     const now = Date.now()
     const id = input.id?.trim() || crypto.randomUUID()
     const name = input.name.trim()
+    const row = toSecretRow({
+      id,
+      name,
+      value: input.value,
+      createdAt: now,
+      updatedAt: now,
+    })
     await this.sql`
-      INSERT INTO secrets (id, name, value_encrypted, created_at, updated_at)
-      VALUES (${id}, ${name}, ${encryptValue(input.value)}, ${now}, ${now})
+      INSERT INTO secrets ${this.sql(row)}
     `
     await this.recordActivity("secret.created", { id, name })
     return await this.get(id)
@@ -96,11 +118,17 @@ export class SecretRepository extends Repository<SecretModel> {
     }
 
     const name = input.name.trim()
+    const row = toSecretRow({
+      id,
+      name,
+      value: input.value ?? existing.value,
+      updatedAt: Date.now(),
+    })
     await this.sql`
       UPDATE secrets
-      SET name = ${name},
-          value_encrypted = ${encryptValue(input.value ?? existing.value)},
-          updated_at = ${Date.now()}
+      SET ${this.sql(
+        persistedPayload.pick(row, "name", "value_encrypted", "updated_at")
+      )}
       WHERE id = ${id}
     `
     await this.recordActivity("secret.updated", { id, name })

@@ -1,5 +1,7 @@
 import type { SQL } from "bun"
 
+import { persistedPayload } from "./common"
+
 let sql: SQL | null = null
 
 export function initializeActivityLog(nextSql: SQL) {
@@ -17,16 +19,18 @@ export async function logActivity(input: {
     throw new Error("Activity log is not initialized")
   }
 
-  await sql`
-    INSERT INTO activity_log (host_id, runner_id, event_type, detail_json, created_at)
-    VALUES (
-      ${input.hostId ?? null},
-      ${input.runnerId ?? null},
-      ${input.eventType},
-      ${input.detail === undefined || input.detail === null
+  const row = persistedPayload.from({
+    host_id: input.hostId ?? null,
+    runner_id: input.runnerId ?? null,
+    event_type: input.eventType,
+    detail_json:
+      input.detail === undefined || input.detail === null
         ? null
-        : JSON.stringify(input.detail)},
-      ${input.createdAt ?? Date.now()}
-    )
+        : JSON.stringify(input.detail),
+    created_at: input.createdAt ?? Date.now(),
+  })
+
+  await sql`
+    INSERT INTO activity_log ${sql(row)}
   `
 }

@@ -1,6 +1,6 @@
 import type { SQL } from "bun"
 
-import { Model, Repository } from "./common"
+import { Model, persistedPayload, Repository } from "./common"
 
 export type ControlPlaneStateRow = {
   key: string
@@ -71,6 +71,20 @@ function mapActivity(row: ActivityLogRow): ActivityEntry {
   }
 }
 
+function toControlPlaneStateRow(input: {
+  key: string
+  value: string
+  createdAt: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    key: input.key,
+    value: input.value,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
 export class ActivityLogRepository extends Repository<ActivityLogModel> {
   constructor(sql: SQL) {
     super(sql, new ActivityLogModel())
@@ -133,9 +147,14 @@ export class ControlPlaneStateRepository extends Repository<ControlPlaneStateMod
 
   async set(key: string, value: string) {
     const now = Date.now()
+    const row = toControlPlaneStateRow({
+      key,
+      value,
+      createdAt: now,
+      updatedAt: now,
+    })
     await this.sql`
-      INSERT INTO control_plane_state (key, value, created_at, updated_at)
-      VALUES (${key}, ${value}, ${now}, ${now})
+      INSERT INTO control_plane_state ${this.sql(row)}
       ON CONFLICT(key) DO UPDATE SET
         value = excluded.value,
         updated_at = excluded.updated_at

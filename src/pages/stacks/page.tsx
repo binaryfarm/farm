@@ -141,8 +141,11 @@ export function StacksPage() {
     }
 
     setDraft({
-      name: selectedStack.name,
-      composeYaml: selectedStack.composeYaml,
+      name: typeof selectedStack.name === "string" ? selectedStack.name : "",
+      composeYaml:
+        typeof selectedStack.composeYaml === "string"
+          ? selectedStack.composeYaml
+          : "",
       desiredStatus: selectedStack.desiredStatus,
     })
   }, [selectedStack])
@@ -326,6 +329,7 @@ export function StacksPage() {
       })
       if (selectedStack?.id === id) {
         setHistoryNonce((value) => value + 1)
+        setSelectedStackId(null)
       }
       resource.reload()
     } catch (error) {

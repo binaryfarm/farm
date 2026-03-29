@@ -10,7 +10,7 @@ import type {
   ManagedStackUpdateInput,
 } from "./db"
 import { logActivity } from "./activity"
-import { Model, Repository } from "./common"
+import { Model, persistedPayload, Repository } from "./common"
 
 export type ManagedStackRow = {
   id: string
@@ -220,6 +220,36 @@ function nextManagedStackId(name: string) {
     .replace(/^-+|-+$/gu, "") || "item"}-${crypto.randomUUID().slice(0, 8)}`
 }
 
+function toManagedStackRow(input: {
+  id: string
+  name: string
+  hostId: string | null
+  composeYaml: string
+  env: Record<string, string>
+  secretEnv: SecretEnvBinding[]
+  desiredStatus: ManagedDesiredStatus
+  lastDeployedAt: number | null
+  lastDeployError: string | null
+  lastDeployedBy: string | null
+  createdAt?: number
+  updatedAt: number
+}) {
+  return persistedPayload.from({
+    id: input.id,
+    name: input.name,
+    host_id: input.hostId,
+    compose_yaml: input.composeYaml,
+    env_json: JSON.stringify(input.env),
+    secret_env_json: JSON.stringify(input.secretEnv),
+    desired_status: input.desiredStatus,
+    last_deployed_at: input.lastDeployedAt,
+    last_deploy_error: input.lastDeployError,
+    last_deployed_by: input.lastDeployedBy,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+  })
+}
+
 export class ManagedStackRepository extends Repository<ManagedStackModel> {
   constructor(sql: SQL) {
     super(sql, new ManagedStackModel())
@@ -248,40 +278,32 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     await logActivity({ hostId, eventType, detail })
   }
 
-  private async pushHistory(stack: ManagedStack, reason: string) {
-    await this.sql`
+  private async pushHistory(sql: SQL, stack: ManagedStack, reason: string) {
+    await sql`
       INSERT INTO managed_stack_history (stack_id, reason, snapshot_json, created_at)
       VALUES (${stack.id}, ${reason}, ${JSON.stringify(stack)}, ${Date.now()})
     `
   }
 
-  private async saveDefinition(stack: ManagedStack, deployedAt: number | null) {
+  private async saveDefinition(sql: SQL, stack: ManagedStack, deployedAt: number | null) {
     const now = Date.now()
-    const [existing] = await this.sql<ManagedStackDefinitionRow[]>`
+    const [existing] = await sql<ManagedStackDefinitionRow[]>`
       SELECT stack_id, deployed_compose_yaml, deployed_env_json, deployed_secret_env_json, created_at, updated_at, deployed_at
       FROM stack_definitions
       WHERE stack_id = ${stack.id}
       LIMIT 1
     `
-    await this.sql`
-      INSERT INTO stack_definitions (
-        stack_id,
-        deployed_compose_yaml,
-        deployed_env_json,
-        deployed_secret_env_json,
-        created_at,
-        updated_at,
-        deployed_at
-      )
-      VALUES (
-        ${stack.id},
-        ${stack.composeYaml},
-        ${JSON.stringify(stack.env)},
-        ${JSON.stringify(stack.secretEnv)},
-        ${existing?.created_at ?? now},
-        ${now},
-        ${deployedAt}
-      )
+    const row = persistedPayload.from({
+      stack_id: stack.id,
+      deployed_compose_yaml: stack.composeYaml,
+      deployed_env_json: JSON.stringify(stack.env),
+      deployed_secret_env_json: JSON.stringify(stack.secretEnv),
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+      deployed_at: deployedAt,
+    })
+    await sql`
+      INSERT INTO stack_definitions ${this.sql(row)}
       ON CONFLICT(stack_id) DO UPDATE SET
         deployed_compose_yaml = excluded.deployed_compose_yaml,
         deployed_env_json = excluded.deployed_env_json,
@@ -329,39 +351,36 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     const id = input.id?.trim() || nextManagedStackId(input.name.trim())
     const name = input.name.trim()
     const hostId = normalizeHostId(input.hostId)
+    const composeYaml = input.composeYaml.trim()
     const desiredStatus = input.desiredStatus ?? "running"
+
+    if (!name) {
+      throw new Error("Stack name is required")
+    }
+
+    if (!composeYaml) {
+      throw new Error("Compose YAML is required")
+    }
+
+    const row = toManagedStackRow({
+      id,
+      name,
+      hostId,
+      composeYaml,
+      env: normalizeStringRecordInput(input.env),
+      secretEnv: normalizeBindingInput(input.secretEnv),
+      desiredStatus,
+      lastDeployedAt: null,
+      lastDeployError: null,
+      lastDeployedBy: null,
+      createdAt: now,
+      updatedAt: now,
+    })
 
     await this.ensureHostExists(hostId)
 
     await this.sql`
-      INSERT INTO managed_stacks (
-        id,
-        name,
-        host_id,
-        compose_yaml,
-        env_json,
-        secret_env_json,
-        desired_status,
-        last_deployed_at,
-        last_deploy_error,
-        last_deployed_by,
-        created_at,
-        updated_at
-      )
-      VALUES (
-        ${id},
-        ${name},
-        ${hostId},
-        ${input.composeYaml.trim()},
-        ${JSON.stringify(normalizeStringRecordInput(input.env))},
-        ${JSON.stringify(normalizeBindingInput(input.secretEnv))},
-        ${desiredStatus},
-        ${null},
-        ${null},
-        ${null},
-        ${now},
-        ${now}
-      )
+      INSERT INTO managed_stacks ${this.sql(row)}
     `
 
     await this.recordActivity(hostId, "stack.created", {
@@ -387,20 +406,47 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     const secretEnv = input.secretEnv ?? existing.secretEnv
     const desiredStatus = input.desiredStatus ?? existing.desiredStatus
 
+    if (!name) {
+      throw new Error("Stack name is required")
+    }
+
+    if (!composeYaml) {
+      throw new Error("Compose YAML is required")
+    }
+
+    const row = toManagedStackRow({
+      id,
+      name,
+      hostId,
+      composeYaml,
+      env: normalizeStringRecordInput(env),
+      secretEnv: normalizeBindingInput(secretEnv),
+      desiredStatus,
+      lastDeployedAt: existing.lastDeployedAt,
+      lastDeployError: existing.lastDeployError,
+      lastDeployedBy: existing.lastDeployedBy,
+      updatedAt: Date.now(),
+    })
+
     await this.ensureHostExists(hostId)
 
     await this.sql`
       UPDATE managed_stacks
-      SET name = ${name},
-          host_id = ${hostId},
-          compose_yaml = ${composeYaml},
-          env_json = ${JSON.stringify(normalizeStringRecordInput(env))},
-          secret_env_json = ${JSON.stringify(normalizeBindingInput(secretEnv))},
-          desired_status = ${desiredStatus},
-          last_deployed_at = ${existing.lastDeployedAt},
-          last_deploy_error = ${existing.lastDeployError},
-          last_deployed_by = ${existing.lastDeployedBy},
-          updated_at = ${Date.now()}
+      SET ${this.sql(
+        persistedPayload.pick(
+          row,
+          "name",
+          "host_id",
+          "compose_yaml",
+          "env_json",
+          "secret_env_json",
+          "desired_status",
+          "last_deployed_at",
+          "last_deploy_error",
+          "last_deployed_by",
+          "updated_at"
+        )
+      )}
       WHERE id = ${id}
     `
 
@@ -419,6 +465,16 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     if (!existing) {
       return false
     }
+
+    await this.sql`
+      DELETE FROM managed_stack_history
+      WHERE stack_id = ${id}
+    `
+
+    await this.sql`
+      DELETE FROM stack_definitions
+      WHERE stack_id = ${id}
+    `
 
     await this.sql`
       DELETE FROM managed_stacks
@@ -485,27 +541,49 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     const persistedDeployedAt = successfulDeployment
       ? input.deployedAt ?? Date.now()
       : existing.lastDeployedAt ?? null
+    const row = toManagedStackRow({
+      id,
+      name: existing.name,
+      hostId: existing.hostId,
+      composeYaml: existing.composeYaml,
+      env: existing.env,
+      secretEnv: existing.secretEnv,
+      desiredStatus: existing.desiredStatus,
+      lastDeployedAt: persistedDeployedAt,
+      lastDeployError: input.lastDeployError ?? null,
+      lastDeployedBy: input.lastDeployedBy ?? existing.lastDeployedBy,
+      updatedAt: Date.now(),
+    })
 
-    await this.sql`
-      UPDATE managed_stacks
-      SET name = ${existing.name},
-          host_id = ${existing.hostId},
-          compose_yaml = ${existing.composeYaml},
-          env_json = ${JSON.stringify(existing.env)},
-          secret_env_json = ${JSON.stringify(existing.secretEnv)},
-          desired_status = ${existing.desiredStatus},
-          last_deployed_at = ${persistedDeployedAt},
-          last_deploy_error = ${input.lastDeployError ?? null},
-          last_deployed_by = ${input.lastDeployedBy ?? existing.lastDeployedBy},
-          updated_at = ${Date.now()}
-      WHERE id = ${id}
-    `
+    let updated: ManagedStack | null = null
+    await this.sql.begin(async (tx) => {
+      await tx`
+        UPDATE managed_stacks
+        SET ${tx(
+          persistedPayload.pick(
+            row,
+            "last_deployed_at",
+            "last_deploy_error",
+            "last_deployed_by",
+            "updated_at"
+          )
+        )}
+        WHERE id = ${id}
+      `
 
-    const updated = await this.get(id)
-    if (updated && successfulDeployment) {
-      await this.saveDefinition(updated, persistedDeployedAt)
-      await this.pushHistory(updated, input.historyReason ?? "deployed")
-    }
+      const [updatedRow] = await tx<ManagedStackRow[]>`
+        SELECT id, name, host_id, silo_id, compose_yaml, env_json, secret_env_json, desired_status, last_deployed_at, last_deploy_error, last_deployed_by, created_at, updated_at
+        FROM managed_stacks
+        WHERE id = ${id}
+        LIMIT 1
+      `
+      updated = updatedRow ? mapManagedStack(updatedRow) : null
+
+      if (updated && successfulDeployment) {
+        await this.saveDefinition(tx, updated, persistedDeployedAt)
+        await this.pushHistory(tx, updated, input.historyReason ?? "deployed")
+      }
+    })
 
     await this.recordActivity(existing.hostId, "stack.deployed", {
       id,
@@ -534,19 +612,37 @@ export class ManagedStackRepository extends Repository<ManagedStackModel> {
     if (!existing) {
       return null
     }
+    const row = toManagedStackRow({
+      id,
+      name: snapshot.name,
+      hostId: snapshot.hostId,
+      composeYaml: snapshot.composeYaml,
+      env: snapshot.env,
+      secretEnv: snapshot.secretEnv,
+      desiredStatus: snapshot.desiredStatus,
+      lastDeployedAt: existing.lastDeployedAt,
+      lastDeployError: null,
+      lastDeployedBy: deployedBy ?? existing.lastDeployedBy,
+      updatedAt: Date.now(),
+    })
 
     await this.sql`
       UPDATE managed_stacks
-      SET name = ${snapshot.name},
-          host_id = ${snapshot.hostId},
-          compose_yaml = ${snapshot.composeYaml},
-          env_json = ${JSON.stringify(snapshot.env)},
-          secret_env_json = ${JSON.stringify(snapshot.secretEnv)},
-          desired_status = ${snapshot.desiredStatus},
-          last_deployed_at = ${existing.lastDeployedAt},
-          last_deploy_error = ${null},
-          last_deployed_by = ${deployedBy ?? existing.lastDeployedBy},
-          updated_at = ${Date.now()}
+      SET ${this.sql(
+        persistedPayload.pick(
+          row,
+          "name",
+          "host_id",
+          "compose_yaml",
+          "env_json",
+          "secret_env_json",
+          "desired_status",
+          "last_deployed_at",
+          "last_deploy_error",
+          "last_deployed_by",
+          "updated_at"
+        )
+      )}
       WHERE id = ${id}
     `
 

@@ -1,8 +1,17 @@
 # Data Access Plan
 
-Binary Farm is outgrowing the current `srv/db/db.ts` pattern.
+Binary Farm has now crossed the first major DAL migration threshold.
 
-Right now, `db.ts` is doing too many jobs at once:
+What started as a plan to stop growing `srv/db/db.ts` into a procedural warehouse has been carried through into a working domain-oriented data access layer built on Bun SQL.
+
+This document now serves two purposes:
+
+- record the architecture we have already landed
+- capture the next refinement pass needed to make the DAL both performant and low-context
+
+## Why We Changed Direction
+
+The old `srv/db/db.ts` shape was doing too many jobs at once:
 
 - database bootstrap
 - migrations
@@ -13,15 +22,17 @@ Right now, `db.ts` is doing too many jobs at once:
 - domain-specific query logic
 - history / reconciliation helpers
 
-That was workable early on, but it is now creating slop:
+That was workable early on, but it created slop:
 
-- one file owns too much unrelated behavior
-- domain boundaries are blurry
-- simple CRUD requires repetitive boilerplate
-- richer domain behavior gets buried next to unrelated SQL
-- refactors are harder than they need to be
+- one file owned too much unrelated behavior
+- domain boundaries were blurry
+- simple CRUD required repetitive boilerplate
+- domain-specific logic got buried next to unrelated SQL
+- refactors had too much blast radius
 
-The new direction is a lightweight Bun-native data access layer based on:
+## What We Have Now
+
+The new direction is a lightweight Bun-native DAL based on:
 
 - `Model`
 - `Repository<TModel>`
@@ -34,16 +45,95 @@ It gives us:
 - explicit table names
 - shared CRUD behavior
 - domain repositories for custom query logic
-- portability across Bun-supported SQL runtimes
+- a realistic path across Bun-supported SQL runtimes
 
-## Goals
+## Completed Work
 
-- keep Bun SQL as the underlying execution model
-- stop growing `srv/db/db.ts` as a procedural warehouse
-- split data access by domain
-- keep simple CRUD cheap
-- keep complex domain queries explicit
-- preserve a clean path to SQLite, PostgreSQL, or MySQL
+The migration is no longer hypothetical. We have completed the structural migration.
+
+### Common Layer
+
+Implemented:
+
+- `srv/db/common/Model.ts`
+- `srv/db/common/Repository.ts`
+- `srv/db/common/index.ts`
+
+Current common-layer behavior:
+
+- model-driven table name via `__tablename__`
+- generic CRUD base
+- Bun SQL-backed exact-match filtering
+- `sql` fragment-based dynamic query composition
+
+### Domain Repositories
+
+The following domains have been migrated out of the old monolithic `db.ts` shape:
+
+- `srv/db/orgs.ts`
+- `srv/db/users.ts`
+- `srv/db/apps.ts`
+- `srv/db/stacks.ts`
+- `srv/db/system.ts`
+- `srv/db/hosts.ts`
+- `srv/db/models.ts`
+- `srv/db/secrets.ts`
+- `srv/db/activity.ts`
+
+That means the domain-oriented DAL now covers:
+
+- orgs
+- teams
+- silos
+- operators
+- sessions
+- managed apps
+- managed stacks
+- stack definitions
+- stack history
+- hosts
+- runners
+- managed models
+- secrets
+- control plane state
+- activity reads
+
+### `db.ts` Responsibility Split
+
+`srv/db/db.ts` has been reduced back toward its intended role.
+
+It now primarily owns:
+
+- database connection initialization
+- migrations
+- bootstrap / repair logic
+- repository initialization wiring
+- activity write sink re-export
+- a small number of remaining shared helpers like `computeStackDraftStatus`
+
+It is no longer the place where all domain SQL lives.
+
+### Route Integration
+
+Routes have been updated to call domain repositories directly rather than routing most access through `db.ts`.
+
+The delegating wrapper phase was useful during migration, but routes now mostly bypass it.
+
+### Async Boundary Migration
+
+We also completed the larger async migration from old `bun:sqlite` prepared-statement style access to async Bun SQL usage.
+
+This required propagating `await` through:
+
+- repositories
+- auth/session/security
+- route handlers
+- runtime/state helpers
+- app startup wiring
+- registry/storage code
+- websocket runner handling
+
+`bunx tsc --noEmit` now passes cleanly with that async boundary fully crossed.
 
 ## Core Pattern
 
@@ -72,7 +162,7 @@ class Org extends Model {
 
 ### Repository
 
-All repositories can build on `srv/db/common/Repository.ts`.
+All repositories build on `srv/db/common/Repository.ts`.
 
 Current responsibilities:
 
@@ -94,44 +184,210 @@ Internally it follows Bun SQL patterns:
 - SQL fragments for conditional `WHERE`
 - `IN ${sql(array)}` for list filters
 
+## Important Lessons We Now Know
+
+### Base `Model` must stay dumb
+
+This was confirmed during the migration:
+
+- the base `Model` does not know a domain model’s full persisted property set
+- it does not know which fields are virtual
+- it does not know which fields need normalization
+- it does not know which fields need JSON serialization
+
+So the base model should not try to become smart persistence logic.
+
+That means:
+
+- no “magic persist self” behavior on `Model`
+- no hidden field inference in the base class
+- no pretending the base type can safely generate SQL payloads by itself
+
+### Repositories own persistence mapping
+
+The safe rule is:
+
+- models define shape
+- repositories define persisted row mapping
+- shared utilities may help clean payloads
+- domain repositories stay responsible for knowing what is actually written
+
+This matters especially for:
+
+- JSON fields
+- encrypted fields
+- derived values
+- nullable foreign keys
+- timestamps
+- history snapshots
+
+### Utility singleton, not clever base model
+
+If we add more Bun SQL object-helper ergonomics, it should come from a typed utility singleton or helper, not from magical behavior pushed into the base model.
+
+Good direction:
+
+- repo builds a typed persisted object
+- helper strips meta fields like `__tablename__`
+- helper returns SQL-safe object payload
+- repository decides which keys are valid for insert or update
+
+Bad direction:
+
+- base `Model` trying to auto-discover full persistence behavior
+
+## Why Bun SQL Still Matters More
+
+The migration was necessary, but we are not yet fully taking advantage of Bun SQL’s best ergonomics.
+
+Bun gives us useful patterns like:
+
+### Object insert helpers
+
+```ts
+const [row] = await sql`
+  INSERT INTO users ${sql(userData)}
+  RETURNING *
+`
+```
+
+### Bulk insert helpers
+
+```ts
+await sql`INSERT INTO users ${sql(users)}`
+```
+
+### Object update helpers
+
+```ts
+await sql`UPDATE users SET ${sql(user, "name", "email")} WHERE id = ${user.id}`
+await sql`UPDATE users SET ${sql(user)} WHERE id = ${user.id}`
+```
+
+These patterns are the next major improvement opportunity.
+
+## What Still Needs Work
+
+The DAL migration is complete, but the refinement pass is not.
+
+### 1. Reduce manual update boilerplate
+
+Many repositories still have “ported from prepared statements” energy:
+
+- explicit full-column `UPDATE` statements
+- repetitive re-stating of all persisted fields
+- manual rehydration of full rows just to write a patch
+
+This works, but it is higher context than it needs to be.
+
+The next pass should aggressively simplify:
+
+- inserts via `sql(object)`
+- updates via `sql(patch)` or `sql(patch, ...keys)`
+- bulk inserts via `sql(array)`
+
+### 2. Introduce explicit persistence payload builders
+
+We should add a shared utility pattern for:
+
+- stripping `__tablename__`
+- avoiding accidental meta-field writes
+- selecting explicit persisted keys
+
+But keep mapping explicit per repository.
+
+Likely direction:
+
+- repository builds a plain persisted payload
+- utility returns SQL-safe object payload
+- repository still owns normalization and serialization
+
+### 3. Normalize JSON and encrypted field handling
+
+Repositories with JSON or encrypted fields still contain a lot of repetitive persistence code.
+
+That is expected, but now we can standardize the approach.
+
+Main areas:
+
+- `srv/db/apps.ts`
+- `srv/db/stacks.ts`
+- `srv/db/hosts.ts`
+- `srv/db/secrets.ts`
+- `srv/db/models.ts`
+
+The goal is not to hide complexity, but to make it more consistent and easier to scan.
+
+### 4. Lower repository context cost
+
+A good DAL should be readable in small slices.
+
+Right now some repositories still require too much local context because:
+
+- SQL statements are verbose
+- normalization is mixed tightly with mutation code
+- updates repeat the entire persisted record shape
+
+The next pass should aim for:
+
+- smaller persistence helpers
+- clearer “build payload, then persist” flow
+- less duplication between create/update/deploy-style mutations
+
+### 5. Keep performance honest
+
+Low-context does not mean abstraction-heavy.
+
+We still want:
+
+- explicit SQL
+- clear ownership
+- no full ORM
+- no relation-magic
+- no hidden query generation
+
+Performance-minded goals:
+
+- keep Bun SQL direct
+- avoid unnecessary re-reads when a lightweight mutation payload is enough
+- use bulk insert helpers where appropriate
+- preserve explicit query paths for joins, histories, and reconciliation work
+
 ## `db.ts` End State
 
-`srv/db/db.ts` should become the composition root for data access.
+`srv/db/db.ts` should remain the composition root for data access.
 
-Its long-term responsibilities should be:
+Its intended responsibilities:
 
 - initialize the database connection
 - run migrations
 - run bootstrap / repair / backfill logic
-- instantiate repositories and models
-- export those repositories for the rest of `/srv`
+- initialize domain repositories
+- export a minimal shared surface where needed
 
-It should no longer be the place where all domain SQL lives.
+It should not drift back into being the place where all domain SQL lives.
 
 ## Domain Layout
 
-Target structure:
+Current structure:
 
 - `srv/db/common/`
   - `Model.ts`
   - `Repository.ts`
   - `index.ts`
-- `srv/db/apps.ts`
-- `srv/db/stacks.ts`
-- `srv/db/operators.ts`
-- `srv/db/orgs.ts`
 - `srv/db/activity.ts`
-- `srv/db/registry.ts`
+- `srv/db/apps.ts`
+- `srv/db/hosts.ts`
+- `srv/db/models.ts`
+- `srv/db/orgs.ts`
+- `srv/db/secrets.ts`
+- `srv/db/stacks.ts`
 - `srv/db/system.ts`
+- `srv/db/users.ts`
 
-Each domain file should eventually own:
+This structure is now real, not aspirational.
 
-- its model class or row/model contract
-- its repository instance
-- domain-specific query helpers
-- domain-specific mutations
-
-## Migration Rules
+## Migration Rules Going Forward
 
 ### Keep generic CRUD generic
 
@@ -157,55 +413,14 @@ These should remain custom repository methods:
 - timeline / audit queries
 - cross-domain summary queries
 
-The rule is simple:
+The rule is still simple:
 
 - boring CRUD goes into the base repository
 - real business queries stay explicit in domain repositories
 
-## Why Bun SQL
-
-This pattern works especially well with Bun because `Bun.sql` gives us:
-
-- object-based insert helpers
-- object-based update helpers
-- SQL fragments for safe dynamic query building
-- one SQL API across SQLite, PostgreSQL, and MySQL
-
-That means the repository layer can stay:
-
-- lightweight
-- readable
-- close to raw SQL
-- portable across Bun-supported backends
-
-## Compatibility Strategy
-
-We should migrate incrementally instead of rewriting the whole DB layer at once.
-
-Recommended approach:
-
-1. keep existing exports from `db.ts`
-2. introduce domain repositories behind the scenes
-3. delegate old functions to new repositories
-4. move one domain at a time
-5. shrink `db.ts` steadily
-
-This keeps the rest of `/srv` stable while the DAL evolves.
-
-## Suggested Migration Order
-
-1. `orgs`
-2. `teams` / `silos`
-3. `operators`
-4. `apps`
-5. `stacks`
-6. activity / summary / reconciliation helpers
-
-The early domains should be the simplest ones, so we validate the pattern before moving the heavy stack/app logic.
-
 ## Non-Goals
 
-This is not a plan to introduce:
+This is still not a plan to introduce:
 
 - a full ORM
 - automatic relation loading
@@ -222,34 +437,34 @@ The point is:
 - explicit repositories
 - shared CRUD where it helps
 - clear domain ownership
+- Bun-native SQL ergonomics where they genuinely reduce context
 
 ## Success Criteria
 
 This plan is successful when:
 
-- `db.ts` is mostly bootstrap and wiring
+- `db.ts` stays mostly bootstrap and wiring
 - domains own their own repositories
 - simple CRUD stops requiring repetitive statement boilerplate
-- table names stay explicit on the models
+- Bun SQL object helpers are used where they clearly reduce noise
+- persistence mapping stays explicit at the repository layer
 - complex domain queries remain readable and local
 - swapping Bun SQL backends stays realistic without rewriting domain contracts
+- the DAL becomes both lower-context and easier to optimize
 
 ## Current Status
 
-Implemented:
+Current status:
 
-- `srv/db/common/Model.ts`
-- `srv/db/common/Repository.ts`
-- `srv/db/common/index.ts`
+- structural DAL migration complete
+- async Bun SQL migration complete
+- route integration complete
+- typecheck clean
 
-Current repository behavior:
+Next refinement pass:
 
-- model-driven table name via `__tablename__`
-- tuple helper that strips `__tablename__`
-- Bun SQL-backed CRUD methods
-- exact-match `WHERE` construction using SQL fragments
-
-Next step after this document:
-
-- start moving one real domain onto the new repository pattern
-- keep `db.ts` as the temporary facade while we migrate
+- reduce manual insert/update repetition
+- introduce typed persistence payload utilities
+- standardize JSON/encrypted field persistence patterns
+- adopt Bun SQL object and array helpers more aggressively
+- keep the base `Model` intentionally dumb
